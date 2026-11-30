@@ -11,7 +11,7 @@ export function normalizeDrawings(raw){
   const ids=new Set();
   return {version:1,items:raw.items.slice(0,200).flatMap(row=>{
     if(!row||typeof row.id!=='string'||ids.has(row.id.slice(0,100))||!DRAWING_TYPES.includes(row.type)||!Array.isArray(row.points)||row.points.length!==(row.type==='horizontal'||row.type==='text'?1:2)||!row.points.every(point=>validPoint(point,isMeasurement(row.type))))return [];
-    ids.add(row.id.slice(0,100));return [{id:row.id.slice(0,100),type:row.type,points:row.points.map(p=>({time:p.time,price:p.price,...(typeof p.dateOnly==='boolean'?{dateOnly:p.dateOnly}:{}),...(INTERVALS.has(p.interval)?{interval:p.interval}:{})})),color:/^#[\da-f]{6}$/i.test(row.color)?row.color:'#2463eb',width:[1,2,3,4].includes(row.width)?row.width:2,text:typeof row.text==='string'?row.text.slice(0,200):'',visible:row.visible!==false,...(isMeasurement(row.type)&&Number.isFinite(row.labelOffset?.x)&&Number.isFinite(row.labelOffset?.y)?{labelOffset:{x:Math.max(-10000,Math.min(10000,row.labelOffset.x)),y:Math.max(-10000,Math.min(10000,row.labelOffset.y))}}:{})}];
+    ids.add(row.id.slice(0,100));return [{id:row.id.slice(0,100),type:row.type,points:row.points.map(p=>({time:p.time,price:p.price,...(typeof p.dateOnly==='boolean'?{dateOnly:p.dateOnly}:{}),...(INTERVALS.has(p.interval)?{interval:p.interval}:{})})),color:/^#[\da-f]{6}$/i.test(row.color)?row.color:'#2463eb',width:[1,2,3,4].includes(row.width)?row.width:2,text:typeof row.text==='string'?row.text.slice(0,200):'',visible:row.visible!==false}];
   })};
 }
 export const timeStamp=time=>typeof time==='string'?Date.parse(time+'T00:00:00Z'):typeof time==='number'?time*1000:Date.UTC(time.year,time.month-1,time.day);
