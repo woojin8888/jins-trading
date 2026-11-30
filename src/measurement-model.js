@@ -49,5 +49,5 @@ export function measurementGeometry(row,plotWidth,plotHeight){
   const arrows=[],caps=[];
   if(row.type!=='dateRange'){arrows.push([x,a.y,x,b.y]);caps.push([left,a.y,right,a.y],[left,b.y,right,b.y]);}
   if(row.type!=='priceRange'){arrows.push([a.x,y,b.x,y]);caps.push([a.x,y-7,a.x,y+7],[b.x,y-7,b.x,y+7]);}
-  return {left,top,width:right-left,height:bottom-top,arrows,caps,label:{x:clamp(clamp(x-labelWidth/2,4,Math.max(4,plotWidth-labelWidth-4))+(row.labelOffset?.x||0),4,Math.max(4,plotWidth-labelWidth-4)),y:clamp(clamp((row.type==='dateRange'?y:top)-labelHeight-7,4,Math.max(4,plotHeight-labelHeight-4))+(row.labelOffset?.y||0),4,Math.max(4,plotHeight-labelHeight-4)),width:labelWidth,height:labelHeight,lines}};
+  return {left,top,width:right-left,height:bottom-top,arrows,caps,label:{x:clamp(x-labelWidth/2,4,Math.max(4,plotWidth-labelWidth-4)),y:clamp((row.type==='dateRange'?y:top)-labelHeight-7,4,Math.max(4,plotHeight-labelHeight-4)),width:labelWidth,height:labelHeight,lines}};
 }
