@@ -11,7 +11,7 @@ export function useDrawings(key,{temporary=false}={}){
   const [owner,market,symbol]=key.split(':'),stored=useCloudDocument({userId:temporary||owner==='guest'?null:owner,authReady:!temporary,documentKey:`drawings:${market}:${symbol}`,normalize:normalizeDrawings,initial:()=>temporary?EMPTY:readDocument(key).doc,legacyKey:temporary?undefined:drawingStorageKey(key)});
   const [temporaryDoc,setTemporaryDoc]=useState(EMPTY);
   const cloud=temporary?{value:temporaryDoc,setValue:setTemporaryDoc,ready:true,error:'',status:'리플레이 임시 도형 · 종료하면 사라짐',retry:()=>{}}:stored;
-  const [history,setHistory]=useState({past:[],future:[]}),[tool,setTool]=useState('select'),[selectedId,setSelectedId]=useState(null),[color,setColor]=useState('#2463eb'),[width,setWidth]=useState(2),[text,setText]=useState('메모'),[hidden,setHidden]=useState(false);
+  const [history,setHistory]=useState({past:[],future:[]}),[tool,setTool]=useState('select'),[selectedId,setSelectedId]=useState(null),[color,setColor]=useState('#7c3aed'),[width,setWidth]=useState(2),[text,setText]=useState('메모'),[hidden,setHidden]=useState(false);
   useLayoutEffect(()=>{setHistory({past:[],future:[]});setTool('select');setSelectedId(null);},[key]);
   const doc=cloud.value,selected=doc.items.find(row=>row.id===selectedId);
   function commit(update){if(!cloud.ready)return;const next=normalizeDrawings(typeof update==='function'?update(doc):update);setHistory(h=>({past:[...h.past,doc].slice(-40),future:[]}));cloud.setValue(next);}
