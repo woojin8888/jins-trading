@@ -19,10 +19,19 @@ import {nearestTimeBar} from './workspace-model.js';
 import {TrendLearningLayer,TrendLearningGuide,paintLearning} from './TrendLearning.jsx';
 import PineTemplateLayer,{paintPineTemplates} from './PineTemplateLayer.jsx';
 import AtrSummaryButton from './AtrSummaryButton.jsx';
+import {focusPaneWeights,defaultPaneWeights,samePaneIds} from './pane-layout.js';
 const timeKey=chartTimeKey;
+const paneIds=state=>state.groups.filter(group=>group.pane>0).map(group=>group.id);
+const readPaneWeights=state=>state.chart.panes().map(pane=>pane.getHeight());
+function applyPaneWeights(state,weights){
+  const panes=state.chart.panes();
+  if(weights.length!==panes.length)return;
+  panes.forEach((pane,index)=>pane.setStretchFactor(Math.max(1,weights[index])));
+}
+function validPaneWeights(weights){return weights.every(weight=>Number.isFinite(weight)&&weight>0);}
 const number=(value,format,unit='주',precision=3)=>!Number.isFinite(value)?'—':format==='koVolume'?formatVolume(value,'korean',unit):format==='shares'?formatVolume(value,'shares',unit):format==='volume'?Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:2}).format(value):`${value.toLocaleString('ko-KR',{maximumFractionDigits:Math.max(3,precision)})}${format==='percent'?'%':''}`;
 
-export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone,drawingKey,bars,benchmark,interval,range,showRS,showVolume,showProfile,movingAverages,volumeSettings,profileSettings,studies,onRemoveStudy,onEditStudies,onHover,onReady,onAlert,volumeUnit='주',pricePrecision,syncHub,syncId='main',syncOptions,replay=false,priceMode='candles',logScale=false,atrSummary}){
+export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone,drawingKey,bars,benchmark,interval,range,showRS,showVolume,showProfile,movingAverages,volumeSettings,profileSettings,studies,onRemoveStudy,onEditStudies,onHover,onReady,onAlert,volumeUnit='주',pricePrecision,syncHub,syncId='main',syncOptions,replay=false,priceMode='candles',logScale=false,atrSummary,focusMode=false}){
   const [menu,setMenu]=useState(null),closeMenu=useCallback(()=>setMenu(null),[]),[legendExpanded,setLegendExpanded]=useState(false);
   const drawing=useDrawings(drawingKey,{temporary:replay}),[drawingApi,setDrawingApi]=useState(null),[templateControls,setTemplateControls]=useState(null);
   const profileVisible=showProfile&&!isIndexAggregateVolume(symbol);
@@ -36,7 +45,7 @@ export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone
     const chart=createChart(container,{autoSize:true,layout:{background:{type:ColorType.Solid,color:'#fff'},textColor:'#7b8495',fontFamily:'Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',fontSize:11,panes:{separatorColor:'#e0e6ef',separatorHoverColor:'#b8c9e8',enableResize:true}},grid:{vertLines:{color:'#f3f5f8'},horzLines:{color:'#f0f3f7'}},rightPriceScale:{borderColor:'#edf0f5',minimumWidth:70,scaleMargins:{top:.13,bottom:.08}},timeScale:{borderColor:'#e9edf3',rightOffset:6,timeVisible:false},crosshair:{mode:CrosshairMode.Normal,vertLine:{color:'#9ea8b9',labelBackgroundColor:'#68748a'},horzLine:{color:'#9ea8b9',labelBackgroundColor:'#68748a'}},localization:{locale:'ko-KR'}});
     const candles=priceMode==='line'?chart.addSeries(LineSeries,{color:'#2463eb',lineWidth:2}):chart.addSeries(CandlestickSeries,{upColor:CHART_COLORS.up,downColor:CHART_COLORS.down,borderVisible:false,wickUpColor:CHART_COLORS.up,wickDownColor:CHART_COLORS.down});
     const watermark=attachChartWatermark(chart.panes()[0],{symbol:callbacks.current.symbol,showTicker:callbacks.current.showTickerWatermark});
-    const state={instanceId:crypto.randomUUID(),chart,candles,watermark,series:[],groups:[],data:[],candleMap:new Map(),previous:null,profileLines:[],frame:0,profile:[],axisWidth:70,disposed:false,drawingListeners:new Set()};runtime.current=state;setDrawingApi(state);
+    const state={instanceId:crypto.randomUUID(),chart,candles,watermark,series:[],groups:[],data:[],candleMap:new Map(),previous:null,profileLines:[],frame:0,profile:[],axisWidth:70,disposed:false,drawingListeners:new Set(),focused:focusMode,normalLayout:null};runtime.current=state;setDrawingApi(state);
     function readValues(event){
       const lastTime=state.data.at(-1)?.time;
       setReadouts(state.groups.map(group=>({...group,values:group.fixedValues?group.fixedValues.map(item=>({...item,value:number(item.value,undefined,'',callbacks.current.pricePrecision??3),color:group.color})):group.members.map(member=>{const last=member.data.at(-1),value=event?.time?event.seriesData.get(member.api)?.value:member.latestValue??(last&&(last.time===lastTime||member.confirmed)?last.value:null),point=member.pointColors?.get(event?.time?timeKey(event.time):lastTime);return {name:member.name,value:number(value,member.format,callbacks.current.volumeUnit,callbacks.current.pricePrecision??3),color:point||member.color};})})));
@@ -88,6 +97,7 @@ export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone
     state.timeZone=timeZone;state.interval=interval;state.displayTimeZone=CHART_TIME_ZONE;state.chart.applyOptions({localization:{timeFormatter:time=>formatBarTime(time,CHART_TIME_ZONE)},timeScale:{timeVisible:isIntraday(interval),secondsVisible:false,tickMarkFormatter:isIntraday(interval)?(time,kind)=>tickTime(time,kind,CHART_TIME_ZONE):undefined}});
     const {chart,candles}=state,data=priceMode==='line'?bars:aggregate(bars,interval),previous=state.previous,visible=chart.timeScale().getVisibleLogicalRange();
     const preserve=nextLogicalRange(visible,{dataChanged:previous?.bars!==bars,intervalChanged:previous?.interval!==interval,rangeChanged:previous?.range!==range,oldLength:state.data.length,newLength:data.length});
+    const oldPaneIds=paneIds(state),oldPaneWeights=readPaneWeights(state);
     const paneHeights=new Map(state.groups.filter(group=>group.pane>0).map(group=>[group.id,group.members[0].api.getPane().getHeight()]));
     for(const series of state.series)chart.removeSeries(series);state.series=[];state.groups=[];state.data=data;state.candleMap=new Map(data.map(bar=>[bar.time,bar]));
     candles.applyOptions({priceFormat:{type:'price',precision:pricePrecision??(data.at(-1).close<10?3:2),minMove:10**-(pricePrecision??(data.at(-1).close<10?3:2))}});candles.setData(priceMode==='line'?data.map(bar=>({time:bar.time,value:bar.close})):data);
@@ -134,8 +144,14 @@ export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone
     for(let pane=1;pane<chart.panes().length;pane++)chart.priceScale('right',pane).applyOptions({mode:PriceScaleMode.Normal});
     // Set all pane weights together. Repeated setHeight calls redistribute
     // earlier panes and progressively squash volume/RS on study add/remove.
-    let panelHeight=0;for(const group of state.groups.filter(group=>group.pane>0)){const height=paneHeights.get(group.id)||120;chart.panes()[group.pane].setStretchFactor(height);panelHeight+=height;}
-    chart.panes()[0].setStretchFactor(Math.max(160,host.current.clientHeight-panelHeight-28));
+    const ids=paneIds(state);
+    if(state.focused){
+      const preserveWeights=samePaneIds(oldPaneIds,ids)&&oldPaneWeights.length===ids.length+1&&validPaneWeights(oldPaneWeights);
+      applyPaneWeights(state,preserveWeights?oldPaneWeights:focusPaneWeights(ids));
+    }else{
+      const lower=ids.map(id=>paneHeights.get(id)||120);
+      applyPaneWeights(state,[Math.max(160,host.current.clientHeight-lower.reduce((sum,h)=>sum+h,0)-28),...lower]);
+    }
     const volumeGroup=state.groups.find(group=>group.id==='volume');
     host.current.dataset.volumePane=volumeGroup?String(volumeGroup.members[0].api.getPane().paneIndex()):'none';host.current.dataset.volumeScale=volumeGroup?.members[0].api.options().priceScaleId||'none';host.current.dataset.panes=String(chart.panes().length);host.current.dataset.volumeOrder=volumeGroup?String(volumeGroup.members[0].api.seriesOrder()):'none';host.current.dataset.candleOrder=String(candles.seriesOrder());host.current.dataset.priceBottom=String(candles.priceScale().options().scaleMargins.bottom);
     if(preserve)chart.timeScale().setVisibleLogicalRange(preserve);
@@ -144,6 +160,25 @@ export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone
     else if(typeof data.at(-1).time==='number'){chart.timeScale().setVisibleRange({from:Math.max(data[0].time,data.at(-1).time-Number(range)*86400),to:data.at(-1).time});}else{const last=new Date(data.at(-1).time+'T00:00:00Z'),from=new Date(last.getTime()-Number(range)*86400000).toISOString().slice(0,10);chart.timeScale().setVisibleRange({from:from<data[0].time?data[0].time:from,to:data.at(-1).time});}
     state.previous={bars,interval,range};state.readValues();state.schedule();callbacks.current.onHover?.(null);
   },[bars,benchmark,interval,range,showRS,showVolume,rsMode,rsAsOf,timeZone,pricePrecision,volumeUnit,averageKey,volumeKey,studyKey,priceMode]);
+
+  // Entering fullscreen applies the compact layout once, without rebuilding the
+  // chart or changing indicator visibility. Returning restores the prior layout.
+  useEffect(()=>{
+    const state=runtime.current;if(!state||state.focused===focusMode)return;
+    const ids=paneIds(state);
+    if(focusMode){
+      const weights=readPaneWeights(state);
+      state.normalLayout=validPaneWeights(weights)&&weights.length===ids.length+1?{ids,weights}:null;
+      applyPaneWeights(state,focusPaneWeights(ids));
+    }else{
+      const saved=state.normalLayout;
+      const weights=saved&&samePaneIds(saved.ids,ids)?saved.weights:defaultPaneWeights(ids);
+      applyPaneWeights(state,weights);
+      state.normalLayout=null;
+    }
+    state.focused=focusMode;
+    state.schedule();
+  },[focusMode,priceMode]);
 
   useEffect(()=>{runtime.current?.schedule();},[showProfile,profileKey]);
   useEffect(()=>{runtime.current?.watermark.applyOptions({symbol,showTicker:showTickerWatermark});},[symbol,showTickerWatermark]);
