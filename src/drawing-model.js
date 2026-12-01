@@ -1,5 +1,7 @@
 export const MEASUREMENT_TYPES=['priceRange','dateRange','datePriceRange'];
 export const isMeasurement=type=>MEASUREMENT_TYPES.includes(type);
+export const isLine=type=>type==='horizontal'||type==='trend';
+export const lineDash=style=>style==='dotted'?[2,5]:style==='dashed'?[8,5]:[];
 export const DRAWING_TYPES=['horizontal','trend','rectangle','ellipse','arrow','text',...MEASUREMENT_TYPES];
 export const DRAWING_LABELS={horizontal:'지지·저항 수평선',trend:'추세선',rectangle:'사각형',ellipse:'원·타원',arrow:'화살표',text:'텍스트',priceRange:'가격 범위',dateRange:'기간 범위',datePriceRange:'기간·가격 범위'};
 const DAY=86400000;
@@ -11,7 +13,7 @@ export function normalizeDrawings(raw){
   const ids=new Set();
   return {version:1,items:raw.items.slice(0,200).flatMap(row=>{
     if(!row||typeof row.id!=='string'||ids.has(row.id.slice(0,100))||!DRAWING_TYPES.includes(row.type)||!Array.isArray(row.points)||row.points.length!==(row.type==='horizontal'||row.type==='text'?1:2)||!row.points.every(point=>validPoint(point,isMeasurement(row.type))))return [];
-    ids.add(row.id.slice(0,100));return [{id:row.id.slice(0,100),type:row.type,points:row.points.map(p=>({time:p.time,price:p.price,...(typeof p.dateOnly==='boolean'?{dateOnly:p.dateOnly}:{}),...(INTERVALS.has(p.interval)?{interval:p.interval}:{})})),color:/^#[\da-f]{6}$/i.test(row.color)?row.color:'#2463eb',width:[1,2,3,4].includes(row.width)?row.width:2,text:typeof row.text==='string'?row.text.slice(0,200):'',visible:row.visible!==false}];
+    ids.add(row.id.slice(0,100));return [{id:row.id.slice(0,100),type:row.type,points:row.points.map(p=>({time:p.time,price:p.price,...(typeof p.dateOnly==='boolean'?{dateOnly:p.dateOnly}:{}),...(INTERVALS.has(p.interval)?{interval:p.interval}:{})})),color:/^#[\da-f]{6}$/i.test(row.color)?row.color:'#2463eb',width:[1,2,3,4].includes(row.width)?row.width:2,text:typeof row.text==='string'?row.text.slice(0,200):'',visible:row.visible!==false,...(isLine(row.type)&&typeof row.lineLabel==='string'?{lineLabel:row.lineLabel.slice(0,120)}:{}),...(isLine(row.type)&&['solid','dashed','dotted'].includes(row.lineStyle)?{lineStyle:row.lineStyle}:{})}];
   })};
 }
 export const timeStamp=time=>typeof time==='string'?Date.parse(time+'T00:00:00Z'):typeof time==='number'?time*1000:Date.UTC(time.year,time.month-1,time.day);
