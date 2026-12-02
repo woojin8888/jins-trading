@@ -21,6 +21,18 @@ import PineTemplateLayer,{paintPineTemplates} from './PineTemplateLayer.jsx';
 import AtrSummaryButton from './AtrSummaryButton.jsx';
 import {focusPaneWeights,defaultPaneWeights,samePaneIds} from './pane-layout.js';
 const timeKey=chartTimeKey;
+// Chart components unmount while another symbol loads. Keep each live pane's
+// last horizontal viewport outside the component, in bar units, for this session.
+const viewportMemory=new Map();
+function captureViewport(visible,length,previous){
+ if(!previous||!visible||length<1||!Number.isFinite(visible.from)||!Number.isFinite(visible.to)||visible.to<=visible.from)return null;
+ return {identity:previous.identity,interval:previous.interval,range:previous.range,span:visible.to-visible.from,offset:visible.to-(length-1)};
+}
+function restoreViewport(saved,identity,interval,range,length){
+ if(!saved||saved.interval!==interval||saved.range!==range||length<1)return null;
+ const offset=saved.identity===identity?Math.max(saved.offset,-(length-1)):Math.max(0,Math.min(saved.offset,saved.span-1));
+ const to=length-1+offset;return {from:to-saved.span,to};
+}
 const paneIds=state=>state.groups.filter(group=>group.pane>0).map(group=>group.id);
 const readPaneWeights=state=>state.chart.panes().map(pane=>pane.getHeight());
 function applyPaneWeights(state,weights){
@@ -36,7 +48,7 @@ export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone
   const drawing=useDrawings(drawingKey,{temporary:replay}),[drawingApi,setDrawingApi]=useState(null),[templateControls,setTemplateControls]=useState(null);
   const profileVisible=showProfile&&!isIndexAggregateVolume(symbol);
   const host=useRef(null),runtime=useRef(null),profileOptions=useRef({...profileSettings,visible:profileVisible}),callbacks=useRef({}),[profile,setProfile]=useState([]),[profileHeight,setProfileHeight]=useState(360),[readouts,setReadouts]=useState([]),[paneTops,setPaneTops]=useState({}),[axisWidth,setAxisWidth]=useState(70),[profileWidth,setProfileWidth]=useState(150),[profileSummary,setProfileSummary]=useState(null);
-  callbacks.current={onHover,onReady,onRemoveStudy,onEditStudies,onAlert,symbol,showTickerWatermark,volumeUnit,pricePrecision,syncHub,syncId,syncOptions,replay};profileOptions.current={...profileSettings,visible:profileVisible};
+  callbacks.current={onHover,onReady,onRemoveStudy,onEditStudies,onAlert,symbol,showTickerWatermark,volumeUnit,pricePrecision,syncHub,syncId,syncOptions,replay,drawingKey};profileOptions.current={...profileSettings,visible:profileVisible};
   const volumeVisible=showVolume&&hasVolume(symbol),volumeOverlay=volumeSettings.position!=='panel',volumeHeight=volumeSettings.height??20;
   const studyKey=JSON.stringify(studies),averageKey=JSON.stringify(movingAverages),volumeKey=JSON.stringify(volumeSettings),profileKey=JSON.stringify(profileSettings),panelCount=Number(volumeVisible&&!volumeOverlay)+Number(showRS&&(rsMode==='uploaded'||benchmark.length>0))+studies.filter(s=>s.visible&&indicatorDefinition(s.type)?.placement==='panel').length;
 
@@ -75,14 +87,21 @@ export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone
     const crosshair=event=>{const bar=event.seriesData.get(candles);callbacks.current.onHover?.(Number.isFinite(bar?.close)||Number.isFinite(bar?.value)?resolveCandle(state.candleMap,event.time):null);readValues(event);if(callbacks.current.syncOptions?.syncCrosshair)callbacks.current.syncHub?.publish(callbacks.current.syncId,{type:'crosshair',time:event.time??null});};
     const dragged=event=>{if(event.buttons)update();};
     const doubleClick=event=>{const id=nearestAverage(state,event.point);if(id)callbacks.current.onEditStudies?.(id);};
-    chart.subscribeDblClick(doubleClick);chart.subscribeCrosshairMove(crosshair);chart.timeScale().subscribeVisibleLogicalRangeChange(update);
+    function rememberViewport(){
+      if(state.rebuilding||!state.previous||state.previous.replay)return;
+      const saved=captureViewport(chart.timeScale().getVisibleLogicalRange(),state.data.length,state.previous);
+      if(saved)viewportMemory.set(state.previous.memoryKey,saved);
+    }
+    const rangeChanged=()=>{rememberViewport();update();};
+    state.rememberViewport=rememberViewport;
+    chart.subscribeDblClick(doubleClick);chart.subscribeCrosshairMove(crosshair);chart.timeScale().subscribeVisibleLogicalRangeChange(rangeChanged);
     const observer=new ResizeObserver(update);observer.observe(container);container.addEventListener('pointerup',update);container.addEventListener('pointermove',dragged);container.addEventListener('wheel',update,{passive:true});
     const readyApi={reset:()=>chart.timeScale().fitContent(),latest:()=>chart.timeScale().scrollToRealTime(),screenshot:()=>{
       const canvas=chart.takeScreenshot(),ctx=canvas.getContext('2d'),ratio=canvas.width/container.clientWidth;ctx.save();ctx.scale(ratio,ratio);ctx.beginPath();ctx.rect(0,0,container.clientWidth-state.axisWidth,chart.panes()[0].getHeight());ctx.clip();
       for(const b of state.profile){ctx.fillStyle=b.poc?profileOptions.current.pocColor:profileOptions.current.color;ctx.globalAlpha=b.poc ? .5 : b.inValueArea ? .3 : .13;ctx.fillRect(container.clientWidth-state.axisWidth-b.width,b.y1,b.width,Math.max(1,b.y2-b.y1-1));}ctx.globalAlpha=1;paintPineTemplates(ctx,state.templateRendered||[],chart.timeScale().width(),chart.panes()[0].getHeight());paintLearning(ctx,state.learningRendered||[],chart.timeScale().width(),chart.panes()[0].getHeight());for(const row of state.renderedDrawings||[])paintDrawing(ctx,row,chart.timeScale().width(),chart.panes()[0].getHeight());ctx.restore();
       if(callbacks.current.replay){ctx.save();ctx.font='14px sans-serif';ctx.fillStyle='#555';ctx.fillText('과거 봉 리플레이 · '+callbacks.current.symbol,12,canvas.height-12);ctx.restore();}const a=document.createElement('a');a.download=callbacks.current.replay?'jins-trading-replay.png':'jins-trading-chart.png';a.href=canvas.toDataURL('image/png');a.click();
     }};state.publicApi=readyApi;callbacks.current.onReady?.(readyApi);
-    return()=>{state.disposed=true;state.drawingListeners.clear();cancelAnimationFrame(state.frame);observer.disconnect();container.removeEventListener('pointerup',update);container.removeEventListener('pointermove',dragged);container.removeEventListener('wheel',update);chart.unsubscribeDblClick(doubleClick);chart.unsubscribeCrosshairMove(crosshair);chart.timeScale().unsubscribeVisibleLogicalRangeChange(update);watermark.detach();chart.remove();runtime.current=null;callbacks.current.onReady?.(null);};
+    return()=>{rememberViewport();state.disposed=true;state.drawingListeners.clear();cancelAnimationFrame(state.frame);observer.disconnect();container.removeEventListener('pointerup',update);container.removeEventListener('pointermove',dragged);container.removeEventListener('wheel',update);chart.unsubscribeDblClick(doubleClick);chart.unsubscribeCrosshairMove(crosshair);chart.timeScale().unsubscribeVisibleLogicalRangeChange(rangeChanged);watermark.detach();chart.remove();runtime.current=null;callbacks.current.onReady?.(null);};
   },[priceMode]);
 
   useEffect(()=>{
@@ -96,7 +115,11 @@ export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone
     const state=runtime.current;if(!state||!bars.length)return;
     state.timeZone=timeZone;state.interval=interval;state.displayTimeZone=CHART_TIME_ZONE;state.chart.applyOptions({localization:{timeFormatter:time=>formatBarTime(time,CHART_TIME_ZONE)},timeScale:{timeVisible:isIntraday(interval),secondsVisible:false,tickMarkFormatter:isIntraday(interval)?(time,kind)=>tickTime(time,kind,CHART_TIME_ZONE):undefined}});
     const {chart,candles}=state,data=priceMode==='line'?bars:aggregate(bars,interval),previous=state.previous,visible=chart.timeScale().getVisibleLogicalRange();
-    const preserve=nextLogicalRange(visible,{dataChanged:previous?.bars!==bars,intervalChanged:previous?.interval!==interval,rangeChanged:previous?.range!==range,oldLength:state.data.length,newLength:data.length});
+    const identity=drawingKey||symbol,memoryKey=String(identity).split(':')[0]+':'+syncId,symbolChanged=!!previous&&previous.identity!==identity;
+    const saved=replay?null:symbolChanged&&previous.memoryKey===memoryKey?captureViewport(visible,state.data.length,previous):viewportMemory.get(memoryKey);
+    const preserve=(!previous||symbolChanged)?restoreViewport(saved,identity,interval,range,data.length):nextLogicalRange(visible,{dataChanged:previous?.bars!==bars,intervalChanged:previous?.interval!==interval,rangeChanged:previous?.range!==range,oldLength:state.data.length,newLength:data.length});
+    state.rebuilding=true;
+    if(symbolChanged)candles.priceScale().applyOptions({autoScale:true});
     const oldPaneIds=paneIds(state),oldPaneWeights=readPaneWeights(state);
     const paneHeights=new Map(state.groups.filter(group=>group.pane>0).map(group=>[group.id,group.members[0].api.getPane().getHeight()]));
     for(const series of state.series)chart.removeSeries(series);state.series=[];state.groups=[];state.data=data;state.candleMap=new Map(data.map(bar=>[bar.time,bar]));
@@ -158,8 +181,8 @@ export default function Chart({symbol,showTickerWatermark,rsMode,rsAsOf,timeZone
     else if(data.length===1)chart.timeScale().setVisibleLogicalRange({from:-1,to:5});
     else if(range==='ALL')chart.timeScale().fitContent();
     else if(typeof data.at(-1).time==='number'){chart.timeScale().setVisibleRange({from:Math.max(data[0].time,data.at(-1).time-Number(range)*86400),to:data.at(-1).time});}else{const last=new Date(data.at(-1).time+'T00:00:00Z'),from=new Date(last.getTime()-Number(range)*86400000).toISOString().slice(0,10);chart.timeScale().setVisibleRange({from:from<data[0].time?data[0].time:from,to:data.at(-1).time});}
-    state.previous={bars,interval,range};state.readValues();state.schedule();callbacks.current.onHover?.(null);
-  },[bars,benchmark,interval,range,showRS,showVolume,rsMode,rsAsOf,timeZone,pricePrecision,volumeUnit,averageKey,volumeKey,studyKey,priceMode]);
+    state.previous={bars,interval,range,identity,memoryKey,replay};state.rebuilding=false;state.rememberViewport?.();state.readValues();state.schedule();callbacks.current.onHover?.(null);
+  },[bars,benchmark,drawingKey,symbol,syncId,replay,interval,range,showRS,showVolume,rsMode,rsAsOf,timeZone,pricePrecision,volumeUnit,averageKey,volumeKey,studyKey,priceMode]);
 
   // Entering fullscreen applies the compact layout once, without rebuilding the
   // chart or changing indicator visibility. Returning restores the prior layout.
