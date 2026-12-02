@@ -19,7 +19,7 @@ export function pineTemplateGeometry(api,collapsed={}){
    const mid=scale.logicalToCoordinate(profile.originIndex+bin.upWidth),end=scale.logicalToCoordinate(profile.originIndex+bin.upWidth+bin.downWidth),top=y(bin.high-(profile.gap||0)),bottom=y(bin.low+(profile.gap||0));
    return [origin,mid,end,top,bottom].every(Number.isFinite)?[{x:origin,mid,end,y:top,height:Math.max(0,bottom-top),inValueArea:bin.inValueArea}]:[];
   })||[];
-  return {study,model,bins,width,height,origin,pocY:study.params.showPOC!==false&&Number.isFinite(profile?.pocPrice)?y(profile.pocPrice):null,rows:tableRows(model,study.params.language),collapsed:!!collapsed[study.id]};
+  return {study,model,bins,width,height,origin,pocY:study.params.showPOC!==false&&Number.isFinite(profile?.pocPrice)?y(profile.pocPrice):null,rows:tableRows(model,study.params.language),collapsed:collapsed[study.id]!==false};
  });
 }
 export function paintPineTemplates(ctx,rows,width,height){
