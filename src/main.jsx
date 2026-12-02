@@ -134,6 +134,28 @@ export function App(){
   const change=replayView?replayView.changePercent:headlineHistory?.quote?.changePercent??null,atrValue=Number.isFinite(atrSummary.percent)?atrSummary:null,vcpValue=useMemo(()=>vcp(bars),[bars]);
   const watched=account.watchlist.some(r=>r.market===market&&r.symbol===symbol),watchlist=account.watchlist.filter(r=>r.market===market);
   const volumeRatio=current&&current.volume!==null&&bars.length>=21&&bars.slice(-21,-1).every(b=>b.volume!==null)?current.volume/mean(bars.slice(-21,-1).map(b=>b.volume)):null;
+  // Keep keyboard navigation scoped to the list whose stock button was selected.
+  useEffect(()=>{
+    const lists='.ranking-list,.asset-browser,.watch-list,.shared-watchlist';
+    const buttons='.ranking-security,.asset-identity,.managed-watch-identity > button,.shared-watchlist-row > button';
+    function focusStock(event){
+      const button=event.target.closest?.(buttons);
+      if(button&&button.closest(lists)&&!button.disabled)button.focus({preventScroll:true});
+    }
+    function navigate(event){
+      if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!['ArrowUp','ArrowDown'].includes(event.key))return;
+      if(event.target.closest?.('input,textarea,select,[contenteditable="true"],dialog'))return;
+      const button=event.target.closest?.(buttons),list=button?.closest(lists);
+      if(!list)return;
+      const rows=Array.from(list.querySelectorAll(buttons)).filter(row=>!row.disabled&&row.getClientRects().length);
+      const index=rows.indexOf(button);if(index<0)return;
+      event.preventDefault();
+      const next=rows[index+(event.key==='ArrowDown'?1:-1)];if(!next)return;
+      next.focus({preventScroll:true});next.scrollIntoView({block:'nearest',inline:'nearest'});next.click();
+    }
+    document.addEventListener('click',focusStock,true);document.addEventListener('keydown',navigate);
+    return()=>{document.removeEventListener('click',focusStock,true);document.removeEventListener('keydown',navigate);};
+  },[]);
   const restoredWorkspace=useRef(null);
   useEffect(()=>{const owner=account.session?.user.id||'guest';if(!account.authReady||!workspaceCloud.ready||restoredWorkspace.current===owner)return;restoredWorkspace.current=owner;const savedView=workspace.main,view=linkedWorkspaceView(savedView,requestedMarket,requestedStock);if(view.market!==market||view.symbols[view.market].symbol!==symbol){setHistory(null);setBenchmark(null);setBusy(true);setHover(null);}setMarket(view.market);setSymbols(view.symbols);setInterval(view.interval);setRange(view.range);setBenchmarkSymbol(view.benchmarkSymbol);},[account.authReady,account.session?.user.id,workspaceCloud.ready]);
   function saveMain(patch){setWorkspace(w=>({...w,main:{market,symbols,interval,range,benchmarkSymbol,...patch}}));}
