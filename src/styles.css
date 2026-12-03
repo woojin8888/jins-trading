@@ -87,3 +87,27 @@ footer{display:flex;align-items:center;flex-wrap:wrap;gap:15px;padding:23px 0 20
 .indicator-research a:hover{background:#edf2fb}
 .indicator-research a:focus-visible{outline:2px solid #7fa5ed;outline-offset:2px}
 .indicator-research span{color:#64748b}
+
+/* Mobile fullscreen: fit the phone viewport without browser zoom. */
+@media(max-width:700px){
+ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;max-width:100%;overflow-x:clip}
+ body,#root,.app-shell{min-width:0;max-width:100%;overflow-x:clip}
+ /* iOS Safari automatically zooms when a small-font form field receives focus. */
+ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),textarea,select{font-size:16px!important}
+ .charts-container.is-fullscreen{position:fixed;inset:0;width:100%;max-width:100%;height:100vh;height:100svh;height:100dvh;max-height:100dvh;box-sizing:border-box;padding:0;overflow:hidden;display:flex;flex-direction:column}
+ .charts-container.is-fullscreen:not(.fullscreen-tools-visible)[data-layout="1"]>.chart-multigrid{width:100%;min-width:0;min-height:0;flex:1 1 0;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden}
+ .charts-container.is-fullscreen:not(.fullscreen-tools-visible)[data-layout="1"] .primary-chart{width:100%;max-width:100%;min-width:0;min-height:0;height:100%;box-sizing:border-box}
+ .charts-container.is-fullscreen:not(.fullscreen-tools-visible)[data-layout="1"] .chart-drawing-workspace{flex:1 1 0;min-width:0;min-height:0;overflow:hidden}
+ .charts-container.is-fullscreen:not(.fullscreen-tools-visible)[data-layout="1"] .chart-canvas-wrap{flex:1 1 0;height:auto!important;min-height:0;min-width:0;width:100%;overflow:hidden}
+ .charts-container.is-fullscreen:not(.fullscreen-tools-visible)[data-layout="1"] .chart-canvas{position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0}
+ .charts-container.is-fullscreen .chart-focus-bar{min-width:0;max-width:100%;box-sizing:border-box;flex-shrink:0}
+ .charts-container.is-fullscreen .chart-focus-identity{min-width:0;flex:1 1 auto;overflow-wrap:anywhere}
+ .charts-container.is-fullscreen .chart-focus-actions{flex:0 0 auto;gap:3px}
+ .charts-container.is-fullscreen .chart-focus-quick-actions{max-width:100%;min-width:0;flex-wrap:wrap;box-sizing:border-box}
+ .charts-container.is-fullscreen .timeframe-bar,.charts-container.is-fullscreen .chart-tools-row,.charts-container.is-fullscreen .drawing-toolbar-heading{max-width:100%;min-width:0;box-sizing:border-box}
+ .charts-container.is-fullscreen .timeframe-buttons{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+ .charts-container.is-fullscreen .timeframe-buttons button{flex:0 0 auto;padding:5px 6px;min-height:30px}
+ .charts-container.is-fullscreen .drawing-toolbar-heading{flex-wrap:wrap;gap:4px}
+ .charts-container.is-fullscreen .pine-template-toolbar-slot{min-width:0;max-width:100%;flex-wrap:wrap}
+ .charts-container.is-fullscreen .chart-focus-time>span{white-space:normal}
+}
