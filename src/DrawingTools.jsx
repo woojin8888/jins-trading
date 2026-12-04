@@ -75,24 +75,35 @@ function textGeometry(row,plotWidth,plotHeight){
  if(measure){measure.save();measure.font='550 '+size+'px sans-serif';}
  const natural=Math.max(1,...lines.map(line=>measure?measure.measureText(line).width:[...line].length*size));
  if(measure)measure.restore();
- const width=Math.min(natural,Math.max(1,plotWidth-12)),height=lines.length*lineHeight;
+ const bubble=row.type==='arrowText',pad=bubble?7:0,width=Math.min(natural,Math.max(1,plotWidth-2*pad-12)),height=lines.length*lineHeight;
  let x=a.x,y=a.y;
- if(row.type==='arrowText'){x=a.x+(b.x>=a.x?-width-7:7);y=a.y-size/2;}
+ if(bubble){x=a.x+(b.x>=a.x?-width-pad-8:pad+8);y=a.y-(height-size)/2+size*.35;}
  if(row.type==='pin'){x=a.x+10;y=a.y-20;}
- x=Math.max(4,Math.min(x,plotWidth-width-4));y=Math.max(size,Math.min(y,plotHeight-height+size-4));
- return {x,y,size,lines,lineHeight,width,height};
+ x=Math.max(pad+4,Math.min(x,plotWidth-width-pad-4));y=Math.max(size+pad+4,Math.min(y,plotHeight-height+size-pad-4));
+ const box=bubble?{x:x-pad,y:y-size-pad,width:width+2*pad,height:height+2*pad}:null;
+ const lineWidths=lines.map(line=>{if(!measure)return [...line].length*size;measure.save();measure.font='550 '+size+'px sans-serif';const w=measure.measureText(line).width;measure.restore();return w;});
+ return {x,y,size,lines,lineHeight,width,height,box,lineWidths};
+}
+// A short speech-bubble tail connects the label to the same arrow object.
+function bubbleTail(g,a,b){
+ const box=g.box,cx=box.x+box.width/2,cy=box.y+box.height/2,dx=b.x-cx,dy=b.y-cy;
+ const side=Math.abs(dx)/Math.max(1,box.width)>=Math.abs(dy)/Math.max(1,box.height);
+ if(side){const sign=dx>=0?1:-1,x=sign>0?box.x+box.width:box.x,y=Math.max(box.y+8,Math.min(a.y,box.y+box.height-8));return [[x,y-4],[x+sign*7,y],[x,y+4]];}
+ const sign=dy>=0?1:-1,y=sign>0?box.y+box.height:box.y,x=Math.max(box.x+8,Math.min(a.x,box.x+box.width-8));return [[x-4,y],[x,y+sign*7],[x+4,y]];
 }
 function AnnotationText({row,plotWidth,plotHeight,hit}){
  if(!row.text?.trim())return null;
  const g=textGeometry(row,plotWidth,plotHeight);
- return hit?<rect x={g.x-4} y={g.y-g.size} width={g.width+8} height={g.height+8} fill="transparent" pointerEvents="all"/>:<text x={g.x} y={g.y} fill={row.color} fontFamily="sans-serif" fontSize={g.size} fontWeight="550" pointerEvents="none" paintOrder="stroke" stroke="#fff" strokeWidth={3} xmlSpace="preserve">{g.lines.map((line,i)=><tspan key={i} x={g.x} y={g.y+i*g.lineHeight}>{line||' '}</tspan>)}</text>;
+ const tail=g.box?bubbleTail(g,row.points[0],row.points[1]||row.points[0]):null,box=g.box;
+ if(hit)return <rect x={box?.x??g.x-4} y={box?.y??g.y-g.size} width={box?.width??g.width+8} height={box?.height??g.height+8} fill="transparent" pointerEvents="all"/>;
+ return <g pointerEvents="none">{box&&<><rect {...box} rx={6} fill="#fff" fillOpacity=".96" stroke={row.color} strokeWidth={1.25}/><path d={`M${tail.map(p=>p.join(',')).join(' L')}`} fill="#fff" stroke={row.color} strokeWidth={1.25} strokeLinejoin="round"/><line x1={tail[0][0]} y1={tail[0][1]} x2={tail[2][0]} y2={tail[2][1]} stroke="#fff" strokeWidth={1.5}/></>}<text x={g.x} y={g.y} fill={row.color} fontFamily="sans-serif" fontSize={g.size} fontWeight="550" paintOrder="stroke" stroke={box?'none':'#fff'} strokeWidth={box?0:3} xmlSpace="preserve">{g.lines.map((line,i)=><tspan key={i} x={g.x} y={g.y+i*g.lineHeight} textLength={g.lineWidths[i]>g.width?g.width:undefined} lengthAdjust="spacingAndGlyphs">{line||' '}</tspan>)}</text></g>;
 }
 function Shape({row,plotWidth,plotHeight,markerId,hit=false}){
   if(isMeasurement(row.type))return <MeasurementShape row={row} plotWidth={plotWidth} plotHeight={plotHeight} markerId={markerId} hit={hit}/>;
   const a=row.points[0],b=row.points[1]||a,props={fill:'none',stroke:hit?'transparent':row.color,strokeWidth:hit?Math.max(14,row.width):row.width,vectorEffect:'non-scaling-stroke',strokeDasharray:!hit&&isLine(row.type)?lineDash(row.lineStyle).join(' ')||undefined:undefined,pointerEvents:hit?'stroke':'none'};
   if(row.type==='horizontal')return <g><LabeledLine row={row} props={props} x1={0} y1={a.y} x2={plotWidth} y2={a.y} plotWidth={plotWidth} plotHeight={plotHeight} markerId={markerId} hit={hit}/>{!hit&&<text x={plotWidth-6} y={a.y-5} textAnchor="end" fontSize={11} fill={row.color} stroke="#fff" strokeWidth={3} paintOrder="stroke" pointerEvents="none">{row.priceLabel||row.points[0].priceLabel}</text>}</g>;
   if(row.type==='trend')return <LabeledLine row={row} props={props} x1={a.x} y1={a.y} x2={b.x} y2={b.y} plotWidth={plotWidth} plotHeight={plotHeight} markerId={markerId} hit={hit}/>;
-  if(row.type==='arrow'||row.type==='arrowText')return <g><line {...props} x1={a.x} y1={a.y} x2={b.x} y2={b.y} markerEnd={!hit?`url(#${markerId})`:undefined}/>{row.type==='arrowText'&&<AnnotationText row={row} plotWidth={plotWidth} plotHeight={plotHeight} hit={hit}/>}</g>;
+  if(row.type==='arrow'||row.type==='arrowText'){const tail=row.type==='arrowText'&&row.text?.trim()?bubbleTail(textGeometry(row,plotWidth,plotHeight),a,b)[1]:[a.x,a.y];return <g><line {...props} x1={tail[0]} y1={tail[1]} x2={b.x} y2={b.y} markerEnd={!hit?`url(#${markerId})`:undefined}/>{row.type==='arrowText'&&<AnnotationText row={row} plotWidth={plotWidth} plotHeight={plotHeight} hit={hit}/>}</g>;}
   if(row.type==='pin')return <g>{hit?<circle cx={a.x} cy={a.y-8} r={16} fill="transparent" pointerEvents="all"/>:<g transform={`translate(${a.x},${a.y})`} pointerEvents="none"><path d="M0 0C-3 -5 -8 -10 -8 -15a8 8 0 1 1 16 0C8 -10 3 -5 0 0Z" fill={row.color} stroke="#fff" strokeWidth={1.5}/><circle cx={0} cy={-15} r={2.5} fill="#fff"/></g>}<AnnotationText row={row} plotWidth={plotWidth} plotHeight={plotHeight} hit={hit}/></g>;
   if(row.type==='rectangle')return <rect {...props} x={Math.min(a.x,b.x)} y={Math.min(a.y,b.y)} width={Math.max(1,Math.abs(a.x-b.x))} height={Math.max(1,Math.abs(a.y-b.y))} fill={hit?'transparent':row.color} fillOpacity={hit?1:.07} pointerEvents={hit?'all':'none'}/>;
   if(row.type==='ellipse')return <ellipse {...props} cx={(a.x+b.x)/2} cy={(a.y+b.y)/2} rx={Math.max(1,Math.abs(a.x-b.x)/2)} ry={Math.max(1,Math.abs(a.y-b.y)/2)} fill={hit?'transparent':row.color} fillOpacity={hit?1:.07} pointerEvents={hit?'all':'none'}/>;
@@ -111,11 +122,12 @@ export function paintDrawing(ctx,row,plotWidth,plotHeight=ctx.canvas.height){
   if(label){ctx.save();ctx.beginPath();ctx.rect(0,0,plotWidth,plotHeight);ctx.rect(label.left,label.top,label.gap,label.height);ctx.clip('evenodd');ctx.beginPath();}
   if(isLine(row.type))ctx.setLineDash(lineDash(row.lineStyle));
   if(row.type==='horizontal'){ctx.moveTo(0,a.y);ctx.lineTo(plotWidth,a.y);if(row.priceLabel){ctx.font='11px sans-serif';ctx.textAlign='right';ctx.fillText(row.priceLabel,plotWidth-6,a.y-5);}}
-  else if(row.type==='trend'||row.type==='arrow'||row.type==='arrowText'){ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);if(row.type==='arrow'||row.type==='arrowText'){const angle=Math.atan2(b.y-a.y,b.x-a.x),size=10+row.width;ctx.moveTo(b.x-size*Math.cos(angle-.45),b.y-size*Math.sin(angle-.45));ctx.lineTo(b.x,b.y);ctx.lineTo(b.x-size*Math.cos(angle+.45),b.y-size*Math.sin(angle+.45));}}
+  else if(row.type==='trend'||row.type==='arrow'||row.type==='arrowText'){const tail=row.type==='arrowText'&&row.text?.trim()?bubbleTail(textGeometry(row,plotWidth,plotHeight),a,b)[1]:[a.x,a.y];ctx.moveTo(...tail);ctx.lineTo(b.x,b.y);if(row.type==='arrow'||row.type==='arrowText'){const angle=Math.atan2(b.y-tail[1],b.x-tail[0]),size=10+row.width;ctx.moveTo(b.x-size*Math.cos(angle-.45),b.y-size*Math.sin(angle-.45));ctx.lineTo(b.x,b.y);ctx.lineTo(b.x-size*Math.cos(angle+.45),b.y-size*Math.sin(angle+.45));}}
   else if(row.type==='rectangle')ctx.rect(Math.min(a.x,b.x),Math.min(a.y,b.y),Math.abs(a.x-b.x),Math.abs(a.y-b.y));
   else if(row.type==='ellipse')ctx.ellipse((a.x+b.x)/2,(a.y+b.y)/2,Math.abs(a.x-b.x)/2,Math.abs(a.y-b.y)/2,0,0,Math.PI*2);
   else if(row.type==='pin'){ctx.moveTo(a.x,a.y);ctx.bezierCurveTo(a.x-3,a.y-5,a.x-8,a.y-10,a.x-8,a.y-15);ctx.arc(a.x,a.y-15,8,Math.PI,0);ctx.bezierCurveTo(a.x+8,a.y-10,a.x+3,a.y-5,a.x,a.y);ctx.closePath();ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();ctx.beginPath();ctx.arc(a.x,a.y-15,2.5,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.beginPath();ctx.fillStyle=row.color;}
-  ctx.stroke();if(row.type==='rectangle'||row.type==='ellipse'){ctx.globalAlpha=.07;ctx.fill();}if(label){ctx.restore();ctx.setLineDash([]);ctx.font=lineFont(row);ctx.textAlign='center';ctx.textBaseline='middle';ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.strokeText(label.text,label.x,label.y,label.width);ctx.fillText(label.text,label.x,label.y,label.width);}if(isTextDrawing(row.type)&&row.text?.trim()){const g=textGeometry(row,plotWidth,plotHeight);ctx.font='550 '+g.size+'px sans-serif';ctx.textAlign='left';ctx.textBaseline='alphabetic';ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.fillStyle=row.color;g.lines.forEach((line,i)=>{ctx.strokeText(line,g.x,g.y+i*g.lineHeight,g.width);ctx.fillText(line,g.x,g.y+i*g.lineHeight,g.width);});}ctx.restore();
+  ctx.stroke();if(row.type==='rectangle'||row.type==='ellipse'){ctx.globalAlpha=.07;ctx.fill();}if(label){ctx.restore();ctx.setLineDash([]);ctx.font=lineFont(row);ctx.textAlign='center';ctx.textBaseline='middle';ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.strokeText(label.text,label.x,label.y,label.width);ctx.fillText(label.text,label.x,label.y,label.width);}if(isTextDrawing(row.type)&&row.text?.trim()){const g=textGeometry(row,plotWidth,plotHeight);if(g.box){const box=g.box,tail=bubbleTail(g,a,b);ctx.beginPath();ctx.roundRect(box.x,box.y,box.width,box.height,6);ctx.fillStyle='#fff';ctx.globalAlpha=.96;ctx.fill();ctx.globalAlpha=1;ctx.strokeStyle=row.color;ctx.lineWidth=1.25;ctx.stroke();ctx.beginPath();ctx.moveTo(...tail[0]);ctx.lineTo(...tail[1]);ctx.lineTo(...tail[2]);ctx.fill();ctx.stroke();ctx.beginPath();ctx.moveTo(...tail[0]);ctx.lineTo(...tail[2]);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();}
+ ctx.font='550 '+g.size+'px sans-serif';ctx.textAlign='left';ctx.textBaseline='alphabetic';ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.fillStyle=row.color;g.lines.forEach((line,i)=>{if(!g.box)ctx.strokeText(line,g.x,g.y+i*g.lineHeight,g.width);ctx.fillText(line,g.x,g.y+i*g.lineHeight,g.width);});}ctx.restore();
 }
 export function DrawingLayer({api,drawing}){
   const d=drawing,svg=useRef(null),dRef=useRef(d),gesture=useRef(null),[draft,setDraft]=useState(null),[hover,setHover]=useState(null),[moving,setMoving]=useState(null),[labelOffsets,setLabelOffsets]=useState({}),[revision,setRevision]=useState(0),id=useId().replace(/:/g,'');dRef.current=d;
