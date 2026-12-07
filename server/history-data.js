@@ -22,8 +22,14 @@ export function quoteChange(meta,price){
   if(!Number.isFinite(previousClose)||previousClose<=0)return {previousClose:null,previousCloseSource:null,changePercent:null};
   return {previousClose,previousCloseSource,changePercent:Number.isFinite(price)?(price/previousClose-1)*100:null};
 }
+// Reuse the same formatter across thousands of daily bars; constructing
+// a new Intl formatter for every bar is expensive on a cold function.
+const sessionDateFormatters=new Map();
 export function sessionDate(seconds,timeZone='UTC'){
-  return Number.isFinite(seconds)?new Date(seconds*1000).toLocaleDateString('sv-SE',{timeZone}):null;
+  if(!Number.isFinite(seconds))return null;
+  let formatter=sessionDateFormatters.get(timeZone);
+  if(!formatter){formatter=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'});if(sessionDateFormatters.size>=32)sessionDateFormatters.delete(sessionDateFormatters.keys().next().value);sessionDateFormatters.set(timeZone,formatter);}
+  return formatter.format(new Date(seconds*1000));
 }
 export function parseDailyHistory(result,symbol){
   if(!result)throw Error('해당 종목의 가격 데이터를 찾지 못했습니다.');
