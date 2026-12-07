@@ -30,7 +30,7 @@ async function koreanName(symbol){
   const native=koreanStock(symbol.slice(0,6));if(native)return native.name;if(etfs.names[symbol.slice(0,6)])return etfs.names[symbol.slice(0,6)];
   try{const response=await fetch(`https://m.stock.naver.com/api/stock/${symbol.slice(0,6)}/basic`,{headers:HEADERS,signal:AbortSignal.timeout(4500)});if(!response.ok)return null;const data=await response.json();return typeof data.stockName==='string'?data.stockName:null;}catch{return null;}
 }
-async function history(symbol,range='2y',marketForSymbolCheck=null){
+async function history(symbol,range='2y',marketForSymbolCheck=null,{quick=false}={}){
   const nativeName=koreanName(symbol);
   let lastError;
   for(const host of ['query1.finance.yahoo.com','query2.finance.yahoo.com']){
@@ -40,7 +40,7 @@ async function history(symbol,range='2y',marketForSymbolCheck=null){
       const body=await response.json();let data=parseDailyHistory(body?.chart?.result?.[0],symbol);if(marketForSymbolCheck?.kind==='etf'&&data.meta.instrumentType&&data.meta.instrumentType!=='ETF')throw Error('이 코드는 ETF가 아닙니다. 해당 주식 시장에서 선택하세요.');
       // Yahoo's long daily range can omit the latest day's OHLC while its quote
       // metadata is already current. Fetch actual daily OHLC; never invent a bar.
-      if(range!=='1d'&&needsLatestSession(data)){
+      if(!quick&&range!=='1d'&&needsLatestSession(data)){
         for(const recentHost of [host,...['query1.finance.yahoo.com','query2.finance.yahoo.com'].filter(value=>value!==host)]){
           try{
             const latest=await fetch(`https://${recentHost}/v8/finance/chart/${encodeURIComponent(symbol)}?range=1d&interval=1d&events=history&includePrePost=false`,{headers:HEADERS,signal:AbortSignal.timeout(6000),cache:'no-store'});
@@ -50,10 +50,12 @@ async function history(symbol,range='2y',marketForSymbolCheck=null){
         }
       }
       if(!data.bars.length)throw Error('유효한 일봉이 없습니다.');
-      data=await repairKoreanIndexHistory(data,symbol);
-      data=await repairKoreanStockHistory(data,symbol);
-      const localizedName=await nativeName;
-      return {symbol,assetType:assetKind(symbol),volumeUnit:volumeUnit(symbol),unit:knownAsset(symbol)?.unit||'',name:localizedName||data.meta.longName||data.meta.shortName||symbol,koreanName:localizedName,currency:data.meta.currency,bars:data.bars,volumeBasis:data.volumeBasis,asOf:data.bars.at(-1).time,quote:data.quote,timeZone:data.timeZone,quality:{...historyQuality(data),volumeUnavailable:!hasVolume(symbol)},fetchedAt:new Date().toISOString(),source:'Yahoo Finance · 제공처 세션 일봉 · 배당 보정 미적용'+(data.volumeBasis?' · 지수 거래량: 제공처 집계 · 단위/구성종목 범위 미확인':'')+(data.dailyRepairSource?' · 누락 일봉 보완: '+data.dailyRepairSource:'')};
+      // The linked chart can display validated provider bars immediately.
+      // Flag deferred checks; the client requests the full result afterwards.
+      const verificationPending=quick&&(needsLatestSession(data)||data.invalidBarCount>0);
+      if(!quick){data=await repairKoreanIndexHistory(data,symbol);data=await repairKoreanStockHistory(data,symbol);}
+      const localizedName=quick?null:await nativeName;
+      return {symbol,assetType:assetKind(symbol),volumeUnit:volumeUnit(symbol),unit:knownAsset(symbol)?.unit||'',name:localizedName||data.meta.longName||data.meta.shortName||symbol,koreanName:localizedName,currency:data.meta.currency,bars:data.bars,volumeBasis:data.volumeBasis,asOf:data.bars.at(-1).time,quote:data.quote,timeZone:data.timeZone,quality:{...historyQuality(data),volumeUnavailable:!hasVolume(symbol),...(verificationPending?{verificationPending:true}:{})},fetchedAt:new Date().toISOString(),source:'Yahoo Finance · 제공처 세션 일봉 · 배당 보정 미적용'+(data.volumeBasis?' · 지수 거래량: 제공처 집계 · 단위/구성종목 범위 미확인':'')+(data.dailyRepairSource?' · 누락 일봉 보완: '+data.dailyRepairSource:'')};
     }catch(error){lastError=error;}
   }
   if(marketForSymbolCheck?.kind==='stock'&&/^\d{6}\.(KS|KQ)$/.test(symbol)){const fallback=await koreanDailyFallback(symbol,await nativeName);if(fallback)return fallback;}
@@ -104,6 +106,7 @@ export async function routeMarket(url){
     if(interval!=='1d'){if(!Object.hasOwn(INTRADAY,interval))return reply({error:'지원하지 않는 분봉 주기입니다.'},400);return reply(await intraday(symbol,interval,MARKETS[market]));}
     const range=url.searchParams.get('range')||'2y';
     if(!['1y','2y','5y','10y'].includes(range))return reply({error:'지원하지 않는 조회 기간입니다.'},400);
-    try{return reply(await history(symbol,range,MARKETS[market]));}catch(error){if(market==='kr'&&/^\d[A-Z0-9]{5}(\.KS)?$/.test(url.searchParams.get('symbol')||''))return reply(await history(symbol.replace('.KS','.KQ'),range,MARKETS[market]));throw error;}
+    const options={quick:url.searchParams.get('quick')==='1'};
+    try{return reply(await history(symbol,range,MARKETS[market],options));}catch(error){if(market==='kr'&&/^\d[A-Z0-9]{5}(\.KS)?$/.test(url.searchParams.get('symbol')||'')&&symbol.endsWith('.KS'))return reply(await history(symbol.replace('.KS','.KQ'),range,MARKETS[market],options));throw error;}
   }catch(error){console.error('market-data',error.name,error.message);return reply({error:error.name==='TimeoutError'?'시세 조회 시간이 초과되었습니다. 다시 시도해 주세요.':error.message||'시세를 불러오지 못했습니다.'},502);}
 }
