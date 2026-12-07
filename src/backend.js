@@ -57,7 +57,10 @@ const cache=new Map();
 export async function marketData(params,signal,refresh=false){
   const query=new URLSearchParams(params).toString(),cached=cache.get(query);
   if(!refresh&&cached&&Date.now()-cached.time<30000)return cached.data;
-  const response=await fetch('/api/market?'+query+(refresh?'&fresh='+Date.now():''),{signal,cache:refresh?'no-store':'default'}),data=await response.json();
+  const timeout=AbortSignal.timeout(params.quick?16000:45000);
+  const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout;
+  let response,data;
+  try{response=await fetch('/api/market?'+query+(refresh?'&fresh='+Date.now():''),{signal:requestSignal,cache:refresh?'no-store':'default'});data=await response.json();}catch(error){if(timeout.aborted&&!signal?.aborted)throw Error('시세 서버 응답 시간 초과 · 다시 시도해 주세요.');throw error;}
   if(!response.ok||data.error)throw Error(data.error||'데이터를 불러오지 못했습니다.');
   cache.set(query,{time:Date.now(),data});while(cache.size>25)cache.delete(cache.keys().next().value);return data;
 }
