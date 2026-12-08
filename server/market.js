@@ -30,6 +30,19 @@ async function koreanName(symbol){
   const native=koreanStock(symbol.slice(0,6));if(native)return native.name;if(etfs.names[symbol.slice(0,6)])return etfs.names[symbol.slice(0,6)];
   try{const response=await fetch(`https://m.stock.naver.com/api/stock/${symbol.slice(0,6)}/basic`,{headers:HEADERS,signal:AbortSignal.timeout(4500)});if(!response.ok)return null;const data=await response.json();return typeof data.stockName==='string'?data.stockName:null;}catch{return null;}
 }
+// Recover a closed US session only from a complete, contiguous set of actual
+// regular-session 15-minute candles. Never use a quote as an OHLC candle.
+export function mergeClosedUSSession(base,intraday,now=Date.now()){
+  const quote=base.quote||{},target=quote.sessionDate,start=Date.parse(quote.regularStart)/1000,end=Date.parse(quote.regularEnd)/1000,asOf=Date.parse(quote.asOf)/1000;
+  if(!target||base.timeZone!=='America/New_York'||base.meta?.currency!=='USD'||!base.meta?.symbol||intraday?.symbol!==base.meta.symbol||intraday.currency!=='USD'||intraday.timeZone!==base.timeZone||!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>23400||(end-start)%900!==0||!Number.isFinite(asOf)||asOf<end||now/1000<end||asOf>now/1000+60||!Number.isFinite(quote.price)||quote.price<=0||intraday.quote?.sessionDate!==target||Date.parse(intraday.quote?.asOf)/1000<end)return base;
+  const existing=base.bars.at(-1);if(existing&&existing.time>target)return base;
+  const bars=(intraday.bars||[]).filter(b=>b.time>=start&&b.time<end).sort((a,b)=>a.time-b.time);
+  if(bars.length!==(end-start)/900||bars.some((b,i)=>b.time!==start+i*900||b.endTime!==b.time+900||b.sessionStart!==start||b.sessionEnd!==end||!b.complete||![b.open,b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0)||b.high<Math.max(b.open,b.close)||b.low>Math.min(b.open,b.close)||!Number.isSafeInteger(b.volume)||b.volume<0))return base;
+  const close=bars.at(-1).close,tick=10**-(quote.precision??2),volume=bars.reduce((s,b)=>s+b.volume,0);
+  if(Math.abs(close-quote.price)>tick+1e-8||!Number.isSafeInteger(volume)||volume<=0)return base;
+  const candle={time:target,open:bars[0].open,high:Math.max(...bars.map(b=>b.high)),low:Math.min(...bars.map(b=>b.low)),close,volume};
+  return {...base,bars:[...base.bars.filter(b=>b.time!==target),candle].sort((a,b)=>a.time.localeCompare(b.time)),latestSessionPatched:true,dailyRepairSource:[base.dailyRepairSource,'Yahoo Finance 정규장 15분봉 전체 집계 · 종가 대조'].filter(Boolean).join(' / '),repairedDailyDates:[...new Set([...(base.repairedDailyDates||[]),target])].sort(),dailyRepairs:[...(base.dailyRepairs||[]),{date:target,source:'Yahoo Finance 정규장 15분봉 전체 집계',verifiedWith:'정규장 종가 및 전체 시간 구간 대조',sourceVolume:volume,aggregation:true}]};
+}
 async function history(symbol,range='2y',marketForSymbolCheck=null,{quick=false,hosts=['query1.finance.yahoo.com','query2.finance.yahoo.com'],allowFallback=true,fresh=false}={}){
   const nativeName=koreanName(symbol);
   let lastError;
@@ -67,6 +80,16 @@ async function history(symbol,range='2y',marketForSymbolCheck=null,{quick=false,
             if(merged.bars.at(-1)?.time>data.bars.at(-1)?.time)data=merged;
           }
           if(!needsLatestSession(data))break;
+        }
+        if(usStock&&needsLatestSession(data)&&Date.parse(data.quote.regularEnd)<=Date.now()&&Date.parse(data.quote.asOf)>=Date.parse(data.quote.regularEnd)){
+          const sessions=await Promise.all(recentHosts.map(async recentHost=>{
+            try{
+              const response=await fetch(`https://${recentHost}/v8/finance/chart/${encodeURIComponent(symbol)}?range=5d&interval=15m&includePrePost=false&includeTradingPeriods=true`,{headers:HEADERS,signal:AbortSignal.timeout(5000),cache:'no-store'});
+              if(!response.ok)return null;
+              const body=await response.json();return parseIntraday(body?.chart?.result?.[0],symbol,'15m');
+            }catch{return null;}
+          }));
+          for(const session of sessions.filter(Boolean)){data=mergeClosedUSSession(data,session);if(!needsLatestSession(data))break;}
         }
       }
       if(!data.bars.length)throw Error('유효한 일봉이 없습니다.');
