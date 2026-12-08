@@ -41,11 +41,31 @@ async function history(symbol,range='2y',marketForSymbolCheck=null,{quick=false,
       // Yahoo's long daily range can omit the latest day's OHLC while its quote
       // metadata is already current. Fetch actual daily OHLC; never invent a bar.
       if(!quick&&range!=='1d'&&needsLatestSession(data)){
-        for(const recentHost of [host,...['query1.finance.yahoo.com','query2.finance.yahoo.com'].filter(value=>value!==host)]){
+        const recentHosts=[host,...['query1.finance.yahoo.com','query2.finance.yahoo.com'].filter(value=>value!==host)];
+        const target=data.quote.sessionDate,day=Date.parse(target+'T00:00:00Z');
+        // A one-day range can omit the just-closed US session. Query both
+        // recent daily ranges first and then an explicit calendar window.
+        // Every replacement still goes through the original symbol, currency,
+        // OHLC and quote freshness checks; no quote-only candle is created.
+        async function recentDaily(recentHost,query){
           try{
-            const latest=await fetch(`https://${recentHost}/v8/finance/chart/${encodeURIComponent(symbol)}?range=1d&interval=1d&events=history&includePrePost=false`,{headers:HEADERS,signal:AbortSignal.timeout(6000),cache:'no-store'});
-            if(latest.ok){const latestBody=await latest.json();data=mergeLatestSession(data,parseDailyHistory(latestBody?.chart?.result?.[0],symbol));}
-          }catch{/* Preserve verified older history and surface the missing session. */}
+            const latest=await fetch(`https://${recentHost}/v8/finance/chart/${encodeURIComponent(symbol)}?${query}&interval=1d&events=history&includePrePost=false`,{headers:HEADERS,signal:AbortSignal.timeout(6000),cache:'no-store'});
+            if(!latest.ok)return null;
+            const body=await latest.json(),recent=parseDailyHistory(body?.chart?.result?.[0],symbol);
+            if(recent.timeZone!==data.timeZone||!recent.bars.length)return null;
+            return recent;
+          }catch{return null;}
+        }
+        const usStock=marketForSymbolCheck?.currency==='USD'&&['stock','etf'].includes(marketForSymbolCheck?.kind)&&data.timeZone==='America/New_York';
+        const queries=usStock?['range=5d','range=1d',...(Number.isFinite(day)?['period1='+Math.floor((day-3*86400000)/1000)+'&period2='+Math.floor((day+2*86400000)/1000)]:[])]:['range=1d'];
+        for(const query of queries){
+          const candidates=await Promise.all(recentHosts.map(recentHost=>recentDaily(recentHost,query)));
+          for(const recent of candidates.filter(Boolean).sort((a,b)=>String(b.quote.asOf||'').localeCompare(String(a.quote.asOf||'')))){
+            const merged=mergeLatestSession(data,recent);
+            if(!needsLatestSession(merged)){data=merged;break;}
+            // Keep the newest quote even if a provider has not supplied OHLC.
+            if(merged.bars.at(-1)?.time>data.bars.at(-1)?.time)data=merged;
+          }
           if(!needsLatestSession(data))break;
         }
       }
