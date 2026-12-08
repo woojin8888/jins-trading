@@ -58,10 +58,10 @@ async function textResponse(url,referer){
   const response=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0',Referer:referer},signal:AbortSignal.timeout(5000),cache:'no-store'});
   if(!response.ok)throw Error('historical source unavailable');const text=await response.text();if(text.length>1500000)throw Error('historical response too large');return text;
 }
-export async function repairKoreanStockHistory(data,symbol,now=Date.now()){
+export async function repairKoreanStockHistory(data,symbol,now=Date.now(),{fresh=false}={}){
   const dates=missingKoreanStockDates(data,symbol,now).slice(0,8);if(!dates.length)return data;
   const code=symbol.slice(0,6),key=symbol+':'+dates.join(','),prior=cache.get(key);
-  if(prior&&now-prior.at<prior.ttl)return prior.xml?mergeKoreanStockRepair(data,symbol,prior.xml,prior.bodies,now):data;
+  if(prior&&now-prior.at<prior.ttl&&(!fresh||prior.ttl===3600000))return prior.xml?mergeKoreanStockRepair(data,symbol,prior.xml,prior.bodies,now):data;
   try{
     const count=Math.min(3000,Math.max(40,Math.ceil((now-Date.parse(dates[0]))/DAY)+14));
     const xmlPromise=textResponse(`https://fchart.stock.naver.com/sise.nhn?symbol=${code}&timeframe=day&count=${count}&requestType=0`,'https://finance.naver.com/');
