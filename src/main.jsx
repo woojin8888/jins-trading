@@ -118,7 +118,7 @@ export function App(){
     function fail(e){if(!signal.aborted){setError(e.message);setDailyCheck({key,state:'failed',detail:e.message});}}
     async function load(){
       try{
-        if(requestedFullscreen&&requestedStock&&attempt===0){
+        if(requestedFullscreen&&requestedStock&&attempt===0&&['kr','etfkr'].includes(market)){
           let initial;
           try{initial=await marketData({...params,quick:'1'},signal);}catch(e){if(signal.aborted)return;}
           if(signal.aborted)return;
