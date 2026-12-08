@@ -1,4 +1,5 @@
 import {parseKoreanHistory} from './korean-history.js';
+import {parseDailyHistory} from './history-data.js';
 import {koreanStock} from './rankings.js';
 import etfs from './korean-etfs.json' with {type:'json'};
 
@@ -44,16 +45,44 @@ function compatibleContext(base,source,date){
 export function mergeKoreanStockRepair(data,symbol,xml,verificationBodies,now=Date.now()){
   const missing=missingKoreanStockDates(data,symbol,now);if(!missing.length)return data;
   const code=symbol.slice(0,6),naver=new Map(parseKoreanHistory(xml,code,now).map(bar=>{const value={time:new Date(bar.t*1000).toISOString().slice(0,10),open:bar.o,high:bar.h,low:bar.l,close:bar.c,volume:bar.v};return [value.time,value];}));
-  const source=[...new Map(verificationBodies.flatMap(body=>parseDaumDaily(body,code,now)).map(bar=>[bar.time,bar])).values()].sort((a,b)=>a.time.localeCompare(b.time)),daum=new Map(source.map(bar=>[bar.time,bar])),repairs=[];
+  const source=[...new Map(verificationBodies.flatMap(body=>parseDaumDaily(body,code,now)).map(bar=>[bar.time,bar])).values()].sort((a,b)=>a.time.localeCompare(b.time)),daum=new Map(source.map(bar=>[bar.time,bar])),repairs=[],restored=[];
   for(const date of missing){
-    const candidate=daum.get(date),comparison=naver.get(date);if(!candidate||!comparison||!samePrices(candidate,comparison))continue;
-    const contextDates=compatibleContext(data.bars,source,date);if(!contextDates)continue;
-    repairs.push({date,source:'다음 금융 실제 일봉',verifiedWith:'네이버페이 증권 OHLC 대조',contextDates,sourceVolume:candidate.volume,comparisonVolume:comparison.volume,volumeDifferent:candidate.volume!==comparison.volume,volumeDifferencePercent:candidate.volume>0?Math.abs(candidate.volume-comparison.volume)/candidate.volume*100:null});
+    const daumBar=daum.get(date),naverBar=naver.get(date);if(!daumBar||!naverBar||!samePrices(daumBar,naverBar))continue;
+    // Use the provider whose neighboring OHLCV matches the existing series.
+    // Both providers must independently agree on the missing day's OHLC.
+    const daumContext=compatibleContext(data.bars,source,date),naverContext=daumContext?null:compatibleContext(data.bars,[...naver.values()],date);
+    const contextDates=daumContext||naverContext;if(!contextDates)continue;
+    const candidate=daumContext?daumBar:naverBar,comparison=daumContext?naverBar:daumBar;
+    restored.push(candidate);
+    repairs.push({date,source:daumContext?'다음 금융 실제 일봉':'네이버페이 증권 실제 일봉',verifiedWith:daumContext?'네이버페이 증권 OHLC 대조':'다음 금융 OHLC 대조',contextDates,sourceVolume:candidate.volume,comparisonVolume:comparison.volume,volumeDifferent:candidate.volume!==comparison.volume,volumeDifferencePercent:candidate.volume>0?Math.abs(candidate.volume-comparison.volume)/candidate.volume*100:null});
   }
   if(!repairs.length)return data;
-  return {...data,bars:[...data.bars,...repairs.map(repair=>daum.get(repair.date))].sort((a,b)=>a.time.localeCompare(b.time)),repairedDailyDates:[...new Set([...(data.repairedDailyDates||[]),...repairs.map(repair=>repair.date)])].sort(),dailyRepairSource:'다음 금융 실제 일봉 · 네이버페이 증권 OHLC 대조',dailyRepairs:[...(data.dailyRepairs||[]),...repairs]};
+  return {...data,bars:[...data.bars,...restored].sort((a,b)=>a.time.localeCompare(b.time)),repairedDailyDates:[...new Set([...(data.repairedDailyDates||[]),...repairs.map(repair=>repair.date)])].sort(),dailyRepairSource:[...new Set([data.dailyRepairSource,...repairs.map(r=>r.source+' · '+r.verifiedWith)].filter(Boolean))].join(' / '),dailyRepairs:[...(data.dailyRepairs||[]),...repairs]};
 }
 
+// A long Yahoo history may contain null OHLC although a narrow historical
+// request returns the actual candle. Only insert a verified, identity-matched
+// short-window bar with independently matching Naver OHLC and adjacent OHLCV.
+export function mergeKoreanYahooRepair(data,symbol,xml,windows,now=Date.now()){
+  const missing=missingKoreanStockDates(data,symbol,now);if(!missing.length)return data;
+  const naver=new Map(parseKoreanHistory(xml,symbol.slice(0,6),now).map(b=>[new Date(b.t*1000).toISOString().slice(0,10),{open:b.o,high:b.h,low:b.l,close:b.c,volume:b.v}]));
+  const restored=[],repairs=[];
+  for(const date of missing){
+    for(const window of windows){
+      if(window?.meta?.symbol!==symbol||window?.meta?.currency!=='KRW'||!Array.isArray(window.bars))continue;
+      const candidate=window.bars.find(b=>b.time===date),comparison=naver.get(date);
+      if(!candidate||!comparison||!samePrices(candidate,comparison)||!Number.isSafeInteger(candidate.volume)||candidate.volume<0)continue;
+      const contextDates=compatibleContext(data.bars,window.bars,date);if(!contextDates)continue;
+      restored.push(candidate);repairs.push({date,source:'Yahoo Finance 기간 지정 실제 일봉',verifiedWith:'네이버페이 증권 OHLC 대조',contextDates,sourceVolume:candidate.volume,comparisonVolume:comparison.volume,volumeDifferent:candidate.volume!==comparison.volume,volumeDifferencePercent:candidate.volume>0?Math.abs(candidate.volume-comparison.volume)/candidate.volume*100:null});break;
+    }
+  }
+  if(!repairs.length)return data;
+  return {...data,bars:[...data.bars,...restored].sort((a,b)=>a.time.localeCompare(b.time)),repairedDailyDates:[...new Set([...(data.repairedDailyDates||[]),...repairs.map(r=>r.date)])].sort(),dailyRepairSource:[data.dailyRepairSource,'Yahoo Finance 기간 지정 실제 일봉 · 네이버페이 증권 OHLC 대조'].filter(Boolean).join(' / '),dailyRepairs:[...(data.dailyRepairs||[]),...repairs]};
+}
+async function yahooWindow(symbol,date){
+  const time=Date.parse(date),params=new URLSearchParams({period1:String(Math.floor((time-14*DAY)/1000)),period2:String(Math.floor((time+15*DAY)/1000)),interval:'1d',events:'history',includePrePost:'false'});
+  try{const response=await fetch('https://query2.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?'+params,{headers:{'User-Agent':'Mozilla/5.0',Accept:'application/json'},signal:AbortSignal.timeout(5000),cache:'no-store'});if(!response.ok)return null;const body=await response.json();return parseDailyHistory(body?.chart?.result?.[0],symbol);}catch{return null;}
+}
 async function textResponse(url,referer){
   const response=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0',Referer:referer},signal:AbortSignal.timeout(5000),cache:'no-store'});
   if(!response.ok)throw Error('historical source unavailable');const text=await response.text();if(text.length>1500000)throw Error('historical response too large');return text;
@@ -61,15 +90,18 @@ async function textResponse(url,referer){
 export async function repairKoreanStockHistory(data,symbol,now=Date.now(),{fresh=false}={}){
   const dates=missingKoreanStockDates(data,symbol,now).slice(0,8);if(!dates.length)return data;
   const code=symbol.slice(0,6),key=symbol+':'+dates.join(','),prior=cache.get(key);
-  if(prior&&now-prior.at<prior.ttl&&(!fresh||prior.ttl===3600000))return prior.xml?mergeKoreanStockRepair(data,symbol,prior.xml,prior.bodies,now):data;
+  if(prior&&now-prior.at<prior.ttl&&(!fresh||prior.ttl===3600000))return prior.xml?mergeKoreanYahooRepair(mergeKoreanStockRepair(data,symbol,prior.xml,prior.bodies,now),symbol,prior.xml,prior.windows||[],now):data;
   try{
     const count=Math.min(3000,Math.max(40,Math.ceil((now-Date.parse(dates[0]))/DAY)+14));
     const xmlPromise=textResponse(`https://fchart.stock.naver.com/sise.nhn?symbol=${code}&timeframe=day&count=${count}&requestType=0`,'https://finance.naver.com/');
     const bodies=new Array(dates.length);let cursor=0;
     async function worker(){while(cursor<dates.length){const index=cursor++,end=new Date(Date.parse(dates[index])+7*DAY).toISOString().slice(0,10)+'T00:00:00';try{bodies[index]=JSON.parse(await textResponse(`https://finance.daum.net/api/charts/A${code}/days?`+new URLSearchParams({limit:'16',adjusted:'true',to:end}),`https://finance.daum.net/quotes/A${code}`));}catch{bodies[index]=null;}}}
     const [xml]=await Promise.all([xmlPromise,Promise.all(Array.from({length:Math.min(2,dates.length)},worker))]);
-    const result=mergeKoreanStockRepair(data,symbol,xml,bodies,now);
-    const restored=new Set(result.bars.map(bar=>bar.time));cache.set(key,{at:now,ttl:dates.every(date=>restored.has(date))?3600000:60000,xml,bodies});while(cache.size>200)cache.delete(cache.keys().next().value);
+    let result=mergeKoreanStockRepair(data,symbol,xml,bodies,now);
+    const remaining=missingKoreanStockDates(result,symbol,now).filter(date=>dates.includes(date)).slice(0,4);
+    const windows=remaining.length?await Promise.all(remaining.map(date=>yahooWindow(symbol,date))):[];
+    if(windows.length)result=mergeKoreanYahooRepair(result,symbol,xml,windows,now);
+    const restored=new Set(result.bars.map(bar=>bar.time));cache.set(key,{at:now,ttl:dates.every(date=>restored.has(date))?3600000:60000,xml,bodies,windows});while(cache.size>200)cache.delete(cache.keys().next().value);
     return result;
   }catch{cache.set(key,{at:now,ttl:60000,xml:null});while(cache.size>200)cache.delete(cache.keys().next().value);return data;}
 }
