@@ -161,6 +161,6 @@ export async function routeMarket(url){
     const range=url.searchParams.get('range')||'2y';
     if(!['1y','2y','5y','10y'].includes(range))return reply({error:'지원하지 않는 조회 기간입니다.'},400);
     const options={quick:url.searchParams.get('quick')==='1',fresh:url.searchParams.has('fresh')};
-    try{return reply(await (options.quick&&market==='kr'&&/^\d{6}\.(KS|KQ)$/.test(symbol)?quickKoreanStockHistory(symbol,range,MARKETS[market]):history(symbol,range,MARKETS[market],options)));}catch(error){if(market==='kr'&&/^\d[A-Z0-9]{5}(\.KS)?$/.test(url.searchParams.get('symbol')||'')&&symbol.endsWith('.KS'))return reply(await history(symbol.replace('.KS','.KQ'),range,MARKETS[market],options));throw error;}
+    try{return reply(await (options.quick&&market==='kr'&&/^\d{6}\.(KS|KQ)$/.test(symbol)?quickKoreanStockHistory(symbol,range,MARKETS[market]):options.quick?Promise.any(['query1.finance.yahoo.com','query2.finance.yahoo.com'].map(host=>history(symbol,range,MARKETS[market],{...options,hosts:[host],allowFallback:false}))):history(symbol,range,MARKETS[market],options)));}catch(error){if(market==='kr'&&/^\d[A-Z0-9]{5}(\.KS)?$/.test(url.searchParams.get('symbol')||'')&&symbol.endsWith('.KS'))return reply(await history(symbol.replace('.KS','.KQ'),range,MARKETS[market],options));throw error;}
   }catch(error){console.error('market-data',error.name,error.message);return reply({error:error.name==='TimeoutError'?'시세 조회 시간이 초과되었습니다. 다시 시도해 주세요.':error.message||'시세를 불러오지 못했습니다.'},502);}
 }
