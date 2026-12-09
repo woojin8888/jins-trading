@@ -96,7 +96,27 @@ async function history(symbol,range='2y',marketForSymbolCheck=null,{quick=false,
       // The linked chart can display validated provider bars immediately.
       // Flag deferred checks; the client requests the full result afterwards.
       const verificationPending=quick&&(needsLatestSession(data)||data.invalidBarCount>0);
-      if(!quick){data=await repairKoreanIndexHistory(data,symbol);data=await repairKoreanStockHistory(data,symbol,Date.now(),{fresh});}
+      if(!quick){
+        // Check Korean closed-session OHLCV against an actual local daily source
+        // even when the Yahoo quote and last close already agree. A matching
+        // close alone does not establish that the entire candle is current.
+        if(/^\d{6}\.(KS|KQ)$/.test(symbol)&&data.timeZone==='Asia/Seoul'){
+          const target=data.quote.sessionDate,now=Date.now(),end=Date.parse(target+'T15:30:00+09:00');
+          if(Number.isFinite(end)&&now>=end&&Date.parse(data.quote.asOf)>=end){
+            try{
+              const local=await koreanDailyFallback(symbol,null,now);
+              const candidate=local?.bars?.at(-1),old=data.bars.at(-1),previous=data.bars.filter(b=>b.time<target).slice(-2);
+              const closeMatches=Number.isFinite(data.quote.price)&&candidate&&Math.abs(candidate.close-data.quote.price)<=1;
+              const contextMatches=previous.length===2&&previous.every(b=>{const ref=local?.bars?.find(x=>x.time===b.time);return ref&&['open','high','low','close'].every(k=>Math.abs(ref[k]-b[k])<=1)&&Number.isFinite(b.volume)&&Math.abs(ref.volume-b.volume)<=Math.max(1,b.volume*.01);});
+              if(local?.symbol===symbol&&local.currency==='KRW'&&local.quote?.sessionDate===target&&Date.parse(local.quote.asOf)>=end&&candidate?.time===target&&closeMatches&&contextMatches&&Number.isSafeInteger(candidate.volume)&&candidate.volume>0&&(!old||old.time<=target)){
+                const differs=!old||old.time!==target||['open','high','low','close','volume'].some(k=>old[k]!==candidate[k]);
+                if(differs){data={...data,bars:[...data.bars.filter(b=>b.time!==target),candidate],latestSessionPatched:true,dailyRepairSource:[data.dailyRepairSource,'네이버페이 증권 정규장 마감 일봉 · 종가 및 주변 OHLCV 대조'].filter(Boolean).join(' / '),repairedDailyDates:[...new Set([...(data.repairedDailyDates||[]),target])].sort(),dailyRepairs:[...(data.dailyRepairs||[]),{date:target,source:'네이버페이 증권 실제 마감 일봉',verifiedWith:'정규장 종가 및 주변 두 거래일 OHLCV 대조',sourceVolume:candidate.volume,comparisonVolume:old?.time===target?old.volume:null,volumeDifferent:old?.time===target&&old.volume!==candidate.volume}]};}
+              }
+            }catch{/* Preserve provider bars if an independent source cannot be verified. */}
+          }
+        }
+        data=await repairKoreanIndexHistory(data,symbol);data=await repairKoreanStockHistory(data,symbol,Date.now(),{fresh});
+      }
       const localizedName=quick?null:await nativeName;
       return {symbol,assetType:assetKind(symbol),volumeUnit:volumeUnit(symbol),unit:knownAsset(symbol)?.unit||'',name:localizedName||data.meta.longName||data.meta.shortName||symbol,koreanName:localizedName,currency:data.meta.currency,bars:data.bars,volumeBasis:data.volumeBasis,asOf:data.bars.at(-1).time,quote:data.quote,timeZone:data.timeZone,quality:{...historyQuality(data),volumeUnavailable:!hasVolume(symbol),...(verificationPending?{verificationPending:true}:{})},fetchedAt:new Date().toISOString(),source:'Yahoo Finance · 제공처 세션 일봉 · 배당 보정 미적용'+(data.volumeBasis?' · 지수 거래량: 제공처 집계 · 단위/구성종목 범위 미확인':'')+(data.dailyRepairSource?' · 누락 일봉 보완: '+data.dailyRepairSource:'')};
     }catch(error){lastError=error;}
