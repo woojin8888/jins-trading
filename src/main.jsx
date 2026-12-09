@@ -117,16 +117,32 @@ export function App(){
     function accept(data,final=false){if(signal.aborted)return;setHistory(data);if(final)setDailyCheck({key,state:'complete'});if(data.symbol!==symbol)setSymbols(previous=>({...previous,[market]:{...previous[market],symbol:data.symbol}}));}
     function fail(e){if(!signal.aborted){setError(e.message);setDailyCheck({key,state:'failed',detail:e.message});}}
     async function load(){
-      try{
-        if(requestedFullscreen&&requestedStock&&attempt===0&&['kr','etfkr'].includes(market)){
-          let initial;
-          try{initial=await marketData({...params,quick:'1'},signal);}catch(e){if(signal.aborted)return;}
+      // A linked chart is useful as soon as any verified provider returns bars.
+      // Full verification starts immediately and must never be overwritten by a late preview.
+      if(requestedFullscreen&&requestedStock){
+        let fullAccepted=false,previewAccepted=false,fullFailure=null;
+        const refresh=attempt>0;
+        const preview=marketData({...params,range:'2y',quick:'1'},signal,refresh).then(data=>{
+          if(signal.aborted||fullAccepted||!data?.bars?.length)return;
+          previewAccepted=true;
+          accept({...data,quality:{...data.quality,verificationPending:true,preview:true}},false);
+          setBusy(false);
+        }).catch(()=>{});
+        const full=marketData(params,signal,refresh).then(data=>{
           if(signal.aborted)return;
-          if(initial){accept(initial);setBusy(false);if(initial.symbol!==symbol)return;}
-          // Always obtain the complete validated response after the quick display.
-          try{const full=await marketData(params,signal);accept(full,true);}catch(e){fail(e);}
-        }else accept(await marketData(params,signal,attempt>0),true);
-      }catch(e){fail(e);}finally{if(!signal.aborted)setBusy(false);}
+          if(!data?.bars?.length)throw Error('유효한 일봉이 없습니다.');
+          fullAccepted=true;accept(data,true);setBusy(false);
+        }).catch(e=>{fullFailure=e;});
+        await Promise.all([preview,full]);
+        if(!signal.aborted){
+          if(fullFailure&&!fullAccepted)fail(fullFailure);
+          else if(!fullAccepted&&!previewAccepted)fail(Error('차트 데이터를 확인하지 못했습니다.'));
+          setBusy(false);
+        }
+        return;
+      }
+      try{accept(await marketData(params,signal,attempt>0),true);}
+      catch(e){fail(e);}finally{if(!signal.aborted)setBusy(false);}
     }
     load();return()=>controller.abort();
   },[market,symbol,attempt,requestedFullscreen,requestedStock]);
