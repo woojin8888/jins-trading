@@ -135,6 +135,7 @@ export function App(){
   useEffect(()=>{if(replay&&(replay.key!==replayKey||page!=='chart'))setReplay(null);},[replayKey,page]);
   useEffect(()=>{if(!replayActive||!replay.playing)return;const timer=window.setInterval(()=>{if(document.visibilityState==='visible')setReplay(s=>s?.key===replayKey&&s.playing?replayStep(s):s);},1000/replay.speed);return()=>window.clearInterval(timer);},[replayActive,replay?.playing,replay?.speed,replayKey]);
   const [dailyCheck,setDailyCheck]=useState({key:'',state:'pending'});
+  const acceptedHistory=useRef(null);
   const linkedCompact=requestedFullscreen&&!!requestedStock&&fullscreen.active&&!fullscreenTools;
   const deferExtras=requestedFullscreen&&!!requestedStock&&!fullscreenTools&&(!history||linkedCompact);
   const marketCap=useMarketCap(market,symbol,attempt,!replayActive&&(!requestedFullscreen||!!history));
@@ -143,7 +144,27 @@ export function App(){
   useEffect(()=>{
     const controller=new AbortController(),signal=controller.signal,key=market+':'+symbol,params={action:'history',market,symbol,range:'10y'};
     setDailyCheck({key,state:'pending'});setBusy(true);if(historyTarget.current!==key){setHistory(null);setHover(null);historyTarget.current=key;}setError('');
-    function accept(data,final=false){if(signal.aborted)return;setHistory(data);if(final)setDailyCheck({key,state:'complete'});if(data.symbol!==symbol)setSymbols(previous=>({...previous,[market]:{...previous[market],symbol:data.symbol}}));}
+    function accept(data,final=false){
+      if(signal.aborted)return false;
+      const old=acceptedHistory.current?.key===key?acceptedHistory.current:null;
+      // A refresh must not temporarily replace a complete long history with a
+      // short preview, or move the latest displayed session backwards.
+      if(old){
+        const prior=old.data,oldDate=prior.bars?.at(-1)?.time||'',newDate=data.bars?.at(-1)?.time||'';
+        const oldQuote=Date.parse(prior.quote?.asOf),newQuote=Date.parse(data.quote?.asOf);
+        if(!final&&old.final)return false;
+        if(newDate<oldDate||(Number.isFinite(oldQuote)&&(!Number.isFinite(newQuote)||newQuote<oldQuote))){
+          if(final)throw Error('제공처가 이전 시세를 반환해 최신 차트를 유지합니다. 재조회해 주세요.');
+          return false;
+        }
+        if(final&&old.final&&data.quality?.preview)return false;
+        if(final&&old.final&&prior.bars?.length>500&&data.bars?.length<=500&&/최대 500봉/.test(data.source||''))throw Error('전체 일봉 조회 실패 · 기존 전체 차트를 유지합니다.');
+      }
+      acceptedHistory.current={key,data,final};setHistory(data);
+      if(final)setDailyCheck({key,state:'complete'});
+      if(data.symbol!==symbol)setSymbols(previous=>({...previous,[market]:{...previous[market],symbol:data.symbol}}));
+      return true;
+    }
     function fail(e){if(!signal.aborted){setError(e.message);setDailyCheck({key,state:'failed',detail:e.message});}}
     async function load(){
       // A linked chart is useful as soon as any verified provider returns bars.
@@ -153,14 +174,13 @@ export function App(){
         const refresh=attempt>0;
         const preview=marketData({...params,range:'2y',quick:'1'},signal,refresh).then(data=>{
           if(signal.aborted||fullAccepted||!data?.bars?.length)return;
-          previewAccepted=true;
-          accept({...data,quality:{...data.quality,verificationPending:true,preview:true}},false);
-          setBusy(false);
+          previewAccepted=accept({...data,quality:{...data.quality,verificationPending:true,preview:true}},false);
+          if(previewAccepted)setBusy(false);
         }).catch(()=>{});
         const full=marketData(params,signal,refresh).then(data=>{
           if(signal.aborted)return;
           if(!data?.bars?.length)throw Error('유효한 일봉이 없습니다.');
-          fullAccepted=true;accept(data,true);setBusy(false);
+          fullAccepted=accept(data,true);setBusy(false);
         }).catch(e=>{fullFailure=e;});
         await Promise.all([preview,full]);
         if(!signal.aborted){
