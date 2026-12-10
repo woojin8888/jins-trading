@@ -22,9 +22,13 @@ import PineTemplateLayer,{paintPineTemplates} from './PineTemplateLayer.jsx';
 import AtrSummaryButton from './AtrSummaryButton.jsx';
 import {focusPaneWeights,defaultPaneWeights,samePaneIds} from './pane-layout.js';
 function DailyVerificationBadge({model,container,onRetry}){
+ if(!model||!container)return null;
+ return <><VerificationStatusBadge model={model} container={container} onRetry={onRetry}/>{model.historical&&<VerificationStatusBadge model={model.historical} container={container} onRetry={onRetry}/>}</>;
+}
+function VerificationStatusBadge({model,container,onRetry}){
  const [expanded,setExpanded]=useState(false);
  if(!container||!model)return null;
- const pending=model.state==='pending',ok=model.state==='complete',failed=model.state==='failed',retry=!pending&&!ok&&!!onRetry;
+ const pending=model.state==='pending',ok=model.state==='complete',failed=model.state==='failed',retry=!pending&&!ok&&model.retry!==false&&!!onRetry;
  const Icon=pending?RefreshCw:ok?CheckCircle:AlertCircle;
  const style={display:'inline-flex',alignItems:'center',gap:4,flexShrink:0,boxSizing:'border-box',color:ok?'#16803d':failed?'#b42318':'#946200',background:ok?'#f0faf3':failed?'#fff4f3':'#fff9eb',borderColor:ok?'#c4e5ce':failed?'#f0c7c2':'#ecd9a5'};
  return createPortal(<span role="status" aria-live="polite" style={{display:'inline-flex',flexWrap:'wrap',alignItems:'center',gap:4,maxWidth:'100%'}}><button type="button" className="atr-summary-trigger" style={style} title={model.detail} aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}><Icon size={12} className={pending?'spin':undefined}/>{model.label}</button>{expanded&&<span style={{fontSize:11,whiteSpace:'normal',overflowWrap:'anywhere',maxWidth:'100%',color:style.color}}>{model.detail} {retry&&<button type="button" className="atr-summary-trigger" onClick={onRetry}>다시 검증</button>}</span>}</span>,container);
