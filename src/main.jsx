@@ -174,6 +174,13 @@ export function App(){
       return true;
     }
     function fail(e){if(!signal.aborted){setError(e.message);setDailyCheck({key,state:'failed',detail:e.message});}}
+    async function fullHistory(refresh){
+      const prior=acceptedHistory.current?.key===key?acceptedHistory.current.data:null;
+      if(market==='kr'&&prior?.quote?.provider==='네이버페이 증권'){
+        try{return await marketData({...params,provider:'naver'},signal,refresh);}catch(e){if(signal.aborted)throw e;}
+      }
+      return marketData(params,signal,refresh);
+    }
     async function load(){
       // A linked chart is useful as soon as any verified provider returns bars.
       // Full verification starts immediately and must never be overwritten by a late preview.
@@ -185,20 +192,23 @@ export function App(){
           previewAccepted=accept({...data,quality:{...data.quality,verificationPending:true,preview:true}},false);
           if(previewAccepted)setBusy(false);
         }).catch(()=>{});
-        const full=marketData(params,signal,refresh).then(data=>{
+        const full=fullHistory(refresh).then(data=>{
           if(signal.aborted)return;
           if(!data?.bars?.length)throw Error('유효한 일봉이 없습니다.');
           fullAccepted=accept(data,true);setBusy(false);
         }).catch(e=>{fullFailure=e;});
         await Promise.all([preview,full]);
         if(!signal.aborted){
+          if(fullFailure&&!fullAccepted&&market==='kr'&&acceptedHistory.current?.key===key&&acceptedHistory.current.data.quote?.provider==='네이버페이 증권'){
+            try{fullAccepted=accept(await marketData({...params,provider:'naver'},signal,true),true);if(fullAccepted)fullFailure=null;}catch(e){fullFailure=e;}
+          }
           if(fullFailure&&!fullAccepted)fail(fullFailure);
           else if(!fullAccepted&&!previewAccepted)fail(Error('차트 데이터를 확인하지 못했습니다.'));
           setBusy(false);
         }
         return;
       }
-      try{accept(await marketData(params,signal,attempt>0),true);}
+      try{accept(await fullHistory(attempt>0),true);}
       catch(e){fail(e);}finally{if(!signal.aborted)setBusy(false);}
     }
     load();return()=>controller.abort();
@@ -234,7 +244,7 @@ export function App(){
     if(check.state==='pending')return {state:'pending',label:'검증 중',detail:'일봉과 최신 시세 추가 확인 중 · 자동 반영'};
     const missing=Array.isArray(q.missingDailyDates)?q.missingDailyDates.length:0;
     const freshness=quoteFreshness(history,now);
-    const issues=[q.verificationPending?'추가 검증 미완료':null,q.missingLatestSession?'최신 일봉 누락':null,missing?'미보완 일봉 '+missing+'개 ('+q.missingDailyDates.slice(0,8).join(', ')+(missing>8?' 외':'')+')':!Array.isArray(q.missingDailyDates)&&q.invalidBarCount>0?'유효하지 않은 일봉 있음':null,q.priceMismatch?'일봉 종가와 시세 불일치':null,!history?.quote||freshness.invalidTime?'시세 기준 시각 미확인':null,freshness.providerDelayed?'제공처 시세 지연':null,freshness.viewStale?'조회 자료 갱신 필요':null,(/최대 500봉/.test(history?.source||'')||q.preview)?'대체 제공처 최대 500봉':null].filter(Boolean);
+    const issues=[q.coverageLimited?'요청한 기간보다 짧은 일봉 자료':null,q.independentCoverageUnchecked?'단일 제공처 · 거래일 전체 독립 대조 미완료':null,q.verificationPending?'추가 검증 미완료':null,q.missingLatestSession?'최신 일봉 누락':null,missing?'미보완 일봉 '+missing+'개 ('+q.missingDailyDates.slice(0,8).join(', ')+(missing>8?' 외':'')+')':!Array.isArray(q.missingDailyDates)&&q.invalidBarCount>0?'유효하지 않은 일봉 있음':null,q.priceMismatch?'일봉 종가와 시세 불일치':null,!history?.quote||freshness.invalidTime?'시세 기준 시각 미확인':null,freshness.providerDelayed?'제공처 시세 지연':null,freshness.viewStale?'조회 자료 갱신 필요':null,(/최대 500봉/.test(history?.source||'')||q.preview)?'대체 제공처 최대 500봉':null].filter(Boolean);
     if(!history||!q.latestBarDate||issues.length)return {state:'warning',label:'검증 확인 필요',detail:issues.join(' · ')||'일봉 검증 자료 미확인'};
     return {state:'complete',label:'검증 완료',detail:'일봉 추가 조회 완료 · 기준 '+q.latestBarDate+(q.sessionOpen?' · 장중 일봉 포함, 값 변동 가능':'')};
   },[replayActive,market,symbol,dailyCheck,history,now]);
