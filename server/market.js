@@ -43,6 +43,28 @@ export function mergeClosedUSSession(base,intraday,now=Date.now()){
   const candle={time:target,open:bars[0].open,high:Math.max(...bars.map(b=>b.high)),low:Math.min(...bars.map(b=>b.low)),close,volume};
   return {...base,bars:[...base.bars.filter(b=>b.time!==target),candle].sort((a,b)=>a.time.localeCompare(b.time)),latestSessionPatched:true,dailyRepairSource:[base.dailyRepairSource,'Yahoo Finance 정규장 15분봉 전체 집계 · 종가 대조'].filter(Boolean).join(' / '),repairedDailyDates:[...new Set([...(base.repairedDailyDates||[]),target])].sort(),dailyRepairs:[...(base.dailyRepairs||[]),{date:target,source:'Yahoo Finance 정규장 15분봉 전체 집계',verifiedWith:'정규장 종가 및 전체 시간 구간 대조',sourceVolume:volume,aggregation:true}]};
 }
+// Compare historical trading-date coverage independently of today's live
+// quote. No candle or OHLCV values are synthesized or merged here.
+export function compareKoreanDailyCoverage(local,reference,range,now=Date.now()){
+  if(!local?.bars?.length||!reference?.bars?.length||local.symbol!==reference.symbol||local.currency!=='KRW'||reference.currency!=='KRW'||local.timeZone!=='Asia/Seoul'||reference.timeZone!=='Asia/Seoul')return {state:'unavailable'};
+  const today=new Date(now).toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),years={'1y':1,'2y':2,'5y':5,'10y':10}[range];
+  if(!years)return {state:'unavailable'};
+  const cutoff=new Date(today+'T00:00:00Z');cutoff.setUTCFullYear(cutoff.getUTCFullYear()-years);
+  const start=cutoff.toISOString().slice(0,10),valid=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&d>=start&&d<today;
+  const localDates=new Set(local.bars.map(b=>b.time).filter(valid));
+  // Yahoo sometimes supplies the trading date but no usable OHLC. Count that
+  // date for coverage comparison only, and explicitly disclose this distinction.
+  const referenceBars=new Set(reference.bars.map(b=>b.time).filter(valid)),dateOnly=(reference.quality?.missingDailyDates||[]).filter(valid),referenceDates=new Set([...referenceBars,...dateOnly]);
+  if(!localDates.size||!referenceDates.size)return {state:'unavailable'};
+  const missing=[...referenceDates].filter(d=>!localDates.has(d)).sort(),extra=[...localDates].filter(d=>!referenceDates.has(d)).sort();
+  return {state:missing.length||extra.length?'different':'matched',start,end:[...localDates].sort().at(-1),localCount:localDates.size,referenceCount:referenceDates.size,missing,extra,referenceDateOnly:dateOnly.filter(d=>!referenceBars.has(d)).length,source:'Yahoo Finance',pricesIndependentlyVerified:false};
+}
+async function compareLocalCoverage(local,symbol,range,market){
+  const candidates=await Promise.allSettled(['query1.finance.yahoo.com','query2.finance.yahoo.com'].map(host=>history(symbol,range,market,{quick:true,hosts:[host],allowFallback:false})));
+  const comparisons=candidates.filter(r=>r.status==='fulfilled').map(r=>compareKoreanDailyCoverage(local,r.value,range));
+  const coverage=comparisons.find(r=>r.state==='matched')||comparisons.filter(r=>r.state==='different').sort((a,b)=>a.missing.length+a.extra.length-b.missing.length-b.extra.length)[0]||{state:'unavailable'};
+  return {...local,quality:{...local.quality,independentCoverageUnchecked:coverage.state!=='matched',independentCoverage:coverage}};
+}
 async function history(symbol,range='2y',marketForSymbolCheck=null,{quick=false,hosts=['query1.finance.yahoo.com','query2.finance.yahoo.com'],allowFallback=true,fresh=false}={}){
   const nativeName=koreanName(symbol);
   let lastError;
@@ -186,7 +208,7 @@ export async function routeMarket(url){
       if(market!=='kr'||options.quick||!/^\d{6}\.(KS|KQ)$/.test(symbol))return reply({error:'지원하지 않는 제공처 조회입니다.'},400);
       const local=await koreanDailyFallback(symbol,await koreanName(symbol),Date.now(),{range});
       if(!local||local.symbol!==symbol||local.currency!=='KRW')return reply({error:'네이버 장기 일봉 응답을 확인하지 못했습니다.'},502);
-      return reply(local);
+      return reply(await compareLocalCoverage(local,symbol,range,MARKETS[market]));
     }
     try{return reply(await (options.quick&&market==='kr'&&/^\d{6}\.(KS|KQ)$/.test(symbol)?quickKoreanStockHistory(symbol,range,MARKETS[market]):options.quick?Promise.any(['query1.finance.yahoo.com','query2.finance.yahoo.com'].map(host=>history(symbol,range,MARKETS[market],{...options,hosts:[host],allowFallback:false}))):history(symbol,range,MARKETS[market],options)));}catch(error){if(market==='kr'&&/^\d[A-Z0-9]{5}(\.KS)?$/.test(url.searchParams.get('symbol')||'')&&symbol.endsWith('.KS'))return reply(await history(symbol.replace('.KS','.KQ'),range,MARKETS[market],options));throw error;}
   }catch(error){console.error('market-data',error.name,error.message);return reply({error:error.name==='TimeoutError'?'시세 조회 시간이 초과되었습니다. 다시 시도해 주세요.':error.message||'시세를 불러오지 못했습니다.'},502);}
