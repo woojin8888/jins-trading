@@ -152,10 +152,18 @@ export function App(){
       if(old){
         const prior=old.data,oldDate=prior.bars?.at(-1)?.time||'',newDate=data.bars?.at(-1)?.time||'';
         const oldQuote=Date.parse(prior.quote?.asOf),newQuote=Date.parse(data.quote?.asOf);
-        if(!final&&old.final)return false;
-        if(newDate<oldDate||(Number.isFinite(oldQuote)&&(!Number.isFinite(newQuote)||newQuote<oldQuote))){
-          if(final)throw Error('제공처가 이전 시세를 반환해 최신 차트를 유지합니다. 재조회해 주세요.');
-          return false;
+        if(!final)return false;
+        if(newDate<oldDate)throw Error('제공처가 이전 거래일을 반환해 최신 차트를 유지합니다.');
+        if(Number.isFinite(oldQuote)&&(!Number.isFinite(newQuote)||newQuote<oldQuote)){
+          // Independent requests can return identical OHLCV with slightly
+          // different quote timestamps. Keep the freshest confirmed quote
+          // without discarding the full historical response in this case.
+          const a=prior.bars?.at(-1),b=data.bars?.at(-1),q=prior.quote,p=data.quote;
+          const identical=!!a&&!!b&&oldDate===newDate&&prior.symbol===data.symbol&&prior.currency===data.currency&&prior.timeZone===data.timeZone&&q?.provider===p?.provider&&q?.providerSymbol===p?.providerSymbol&&q?.sessionDate===p?.sessionDate&&q?.sessionDate===newDate&&Number.isFinite(q?.price)&&q.price===p?.price&&['open','high','low','close','volume'].every(k=>Number.isFinite(a[k])&&a[k]===b[k]);
+          if(!identical)throw Error('전체 조회의 시세가 이전 자료입니다. 최신 차트를 유지합니다.');
+          const quality={...data.quality};
+          for(const field of ['marketOpen','sessionOpen','confirmationPending','expectedSessionDate','missingLatestSession','priceMismatch'])if(prior.quality?.[field]!==undefined)quality[field]=prior.quality[field];
+          data={...data,quote:q,quality};
         }
         if(final&&old.final&&data.quality?.preview)return false;
         if(final&&old.final&&prior.bars?.length>500&&data.bars?.length<=500&&/최대 500봉/.test(data.source||''))throw Error('전체 일봉 조회 실패 · 기존 전체 차트를 유지합니다.');
@@ -172,7 +180,7 @@ export function App(){
       if(requestedFullscreen&&requestedStock){
         let fullAccepted=false,previewAccepted=false,fullFailure=null;
         const refresh=attempt>0;
-        const preview=marketData({...params,range:'2y',quick:'1'},signal,refresh).then(data=>{
+        const preview=acceptedHistory.current?.key===key?Promise.resolve():marketData({...params,range:'2y',quick:'1'},signal,refresh).then(data=>{
           if(signal.aborted||fullAccepted||!data?.bars?.length)return;
           previewAccepted=accept({...data,quality:{...data.quality,verificationPending:true,preview:true}},false);
           if(previewAccepted)setBusy(false);
@@ -226,7 +234,7 @@ export function App(){
     if(check.state==='pending')return {state:'pending',label:'검증 중',detail:'일봉과 최신 시세 추가 확인 중 · 자동 반영'};
     const missing=Array.isArray(q.missingDailyDates)?q.missingDailyDates.length:0;
     const freshness=quoteFreshness(history,now);
-    const issues=[q.verificationPending?'추가 검증 미완료':null,q.missingLatestSession?'최신 일봉 누락':null,missing?'미보완 일봉 '+missing+'개':!Array.isArray(q.missingDailyDates)&&q.invalidBarCount>0?'유효하지 않은 일봉 있음':null,q.priceMismatch?'일봉 종가와 시세 불일치':null,!history?.quote||freshness.invalidTime?'시세 기준 시각 미확인':null,freshness.providerDelayed?'제공처 시세 지연':null,freshness.viewStale?'조회 자료 갱신 필요':null,(/최대 500봉/.test(history?.source||'')||q.preview)?'대체 제공처 최대 500봉':null].filter(Boolean);
+    const issues=[q.verificationPending?'추가 검증 미완료':null,q.missingLatestSession?'최신 일봉 누락':null,missing?'미보완 일봉 '+missing+'개 ('+q.missingDailyDates.slice(0,8).join(', ')+(missing>8?' 외':'')+')':!Array.isArray(q.missingDailyDates)&&q.invalidBarCount>0?'유효하지 않은 일봉 있음':null,q.priceMismatch?'일봉 종가와 시세 불일치':null,!history?.quote||freshness.invalidTime?'시세 기준 시각 미확인':null,freshness.providerDelayed?'제공처 시세 지연':null,freshness.viewStale?'조회 자료 갱신 필요':null,(/최대 500봉/.test(history?.source||'')||q.preview)?'대체 제공처 최대 500봉':null].filter(Boolean);
     if(!history||!q.latestBarDate||issues.length)return {state:'warning',label:'검증 확인 필요',detail:issues.join(' · ')||'일봉 검증 자료 미확인'};
     return {state:'complete',label:'검증 완료',detail:'일봉 추가 조회 완료 · 기준 '+q.latestBarDate+(q.sessionOpen?' · 장중 일봉 포함, 값 변동 가능':'')};
   },[replayActive,market,symbol,dailyCheck,history,now]);
