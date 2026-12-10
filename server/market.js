@@ -121,7 +121,7 @@ async function history(symbol,range='2y',marketForSymbolCheck=null,{quick=false,
       return {symbol,assetType:assetKind(symbol),volumeUnit:volumeUnit(symbol),unit:knownAsset(symbol)?.unit||'',name:localizedName||data.meta.longName||data.meta.shortName||symbol,koreanName:localizedName,currency:data.meta.currency,bars:data.bars,volumeBasis:data.volumeBasis,asOf:data.bars.at(-1).time,quote:data.quote,timeZone:data.timeZone,quality:{...historyQuality(data),volumeUnavailable:!hasVolume(symbol),...(verificationPending?{verificationPending:true}:{})},fetchedAt:new Date().toISOString(),source:'Yahoo Finance · 제공처 세션 일봉 · 배당 보정 미적용'+(data.volumeBasis?' · 지수 거래량: 제공처 집계 · 단위/구성종목 범위 미확인':'')+(data.dailyRepairSource?' · 누락 일봉 보완: '+data.dailyRepairSource:'')};
     }catch(error){lastError=error;}
   }
-  if(allowFallback&&marketForSymbolCheck?.kind==='stock'&&/^\d{6}\.(KS|KQ)$/.test(symbol)){const fallback=await koreanDailyFallback(symbol,await nativeName);if(fallback)return fallback;}
+  if(allowFallback&&marketForSymbolCheck?.kind==='stock'&&/^\d{6}\.(KS|KQ)$/.test(symbol)){const fallback=await koreanDailyFallback(symbol,await nativeName,Date.now(),{range});if(fallback)return fallback;}
   throw lastError;
 }
 // Linked Korean stock previews use the existing identity-checked providers
@@ -181,6 +181,13 @@ export async function routeMarket(url){
     const range=url.searchParams.get('range')||'2y';
     if(!['1y','2y','5y','10y'].includes(range))return reply({error:'지원하지 않는 조회 기간입니다.'},400);
     const options={quick:url.searchParams.get('quick')==='1',fresh:url.searchParams.has('fresh')};
+    // Explicit same-source retry for a Korean stock initially shown from Naver.
+    if(url.searchParams.get('provider')==='naver'){
+      if(market!=='kr'||options.quick||!/^\d{6}\.(KS|KQ)$/.test(symbol))return reply({error:'지원하지 않는 제공처 조회입니다.'},400);
+      const local=await koreanDailyFallback(symbol,await koreanName(symbol),Date.now(),{range});
+      if(!local||local.symbol!==symbol||local.currency!=='KRW')return reply({error:'네이버 장기 일봉 응답을 확인하지 못했습니다.'},502);
+      return reply(local);
+    }
     try{return reply(await (options.quick&&market==='kr'&&/^\d{6}\.(KS|KQ)$/.test(symbol)?quickKoreanStockHistory(symbol,range,MARKETS[market]):options.quick?Promise.any(['query1.finance.yahoo.com','query2.finance.yahoo.com'].map(host=>history(symbol,range,MARKETS[market],{...options,hosts:[host],allowFallback:false}))):history(symbol,range,MARKETS[market],options)));}catch(error){if(market==='kr'&&/^\d[A-Z0-9]{5}(\.KS)?$/.test(url.searchParams.get('symbol')||'')&&symbol.endsWith('.KS'))return reply(await history(symbol.replace('.KS','.KQ'),range,MARKETS[market],options));throw error;}
   }catch(error){console.error('market-data',error.name,error.message);return reply({error:error.name==='TimeoutError'?'시세 조회 시간이 초과되었습니다. 다시 시도해 주세요.':error.message||'시세를 불러오지 못했습니다.'},502);}
 }
