@@ -239,14 +239,21 @@ export function App(){
 
   const dailyVerification=useMemo(()=>{
     if(replayActive)return null;
-    const key=market+':'+symbol,check=dailyCheck.key===key?dailyCheck:{state:'pending'},q=history?.quality||{};
-    if(check.state==='failed')return {state:'failed',label:'검증 실패',detail:check.detail||'일봉 추가 조회 실패 · 마지막 자료 유지'};
-    if(check.state==='pending')return {state:'pending',label:'검증 중',detail:'일봉과 최신 시세 추가 확인 중 · 자동 반영'};
-    const missing=Array.isArray(q.missingDailyDates)?q.missingDailyDates.length:0;
-    const freshness=quoteFreshness(history,now);
-    const issues=[q.coverageLimited?'요청한 기간보다 짧은 일봉 자료':null,q.independentCoverageUnchecked?(q.independentCoverage?.state==='different'?'거래일 대조 차이 · 누락 '+q.independentCoverage.missing.length+'일 · 추가 '+q.independentCoverage.extra.length+'일':'단일 제공처 · 독립 거래일 대조 응답 없음'):null,q.verificationPending?'추가 검증 미완료':null,q.missingLatestSession?'최신 일봉 누락':null,missing?'미보완 일봉 '+missing+'개 ('+q.missingDailyDates.slice(0,8).join(', ')+(missing>8?' 외':'')+')':!Array.isArray(q.missingDailyDates)&&q.invalidBarCount>0?'유효하지 않은 일봉 있음':null,q.priceMismatch?'일봉 종가와 시세 불일치':null,!history?.quote||freshness.invalidTime?'시세 기준 시각 미확인':null,freshness.providerDelayed?'제공처 시세 지연':null,freshness.viewStale?'조회 자료 갱신 필요':null,(/최대 500봉/.test(history?.source||'')||q.preview)?'대체 제공처 최대 500봉':null].filter(Boolean);
-    if(!history||!q.latestBarDate||issues.length)return {state:'warning',label:'검증 확인 필요',detail:issues.join(' · ')||'일봉 검증 자료 미확인'};
-    return {state:'complete',label:q.independentCoverage?.state==='matched'?'거래일 대조 완료':'검증 완료',detail:(q.independentCoverage?.state==='matched'?'거래일 목록 일치 · OHLCV 독립 대조 미실시 · 기준 ':'일봉 추가 조회 완료 · 기준 ')+q.latestBarDate+(q.sessionOpen?' · 장중 일봉 포함, 값 변동 가능':'')};
+    const key=market+':'+symbol,check=dailyCheck.key===key?dailyCheck:{state:'pending'},q=history?.quality||{},freshness=quoteFreshness(history,now);
+    const dates=Array.isArray(q.missingDailyDates)?q.missingDailyDates:[],past=dates.filter(d=>d!==q.expectedSessionDate&&d!==q.latestBarDate);
+    const coverage=q.independentCoverage,historyIssues=[q.coverageLimited?'요청 기간보다 짧은 자료':null,q.independentCoverageUnchecked?(coverage?.state==='different'?'거래일 대조 차이 · 누락 '+coverage.missing.length+'일 · 추가 '+coverage.extra.length+'일':'독립 거래일 대조 응답 없음'):null,past.length?'과거 누락 날짜: '+past.join(', '):null,!Array.isArray(q.missingDailyDates)&&q.invalidBarCount>0?'유효하지 않은 일봉 있음':null,(/최대 500봉/.test(history?.source||'')||q.preview)?'초기 표시 자료 · 전체 기간 미확인':null].filter(Boolean);
+    const historical=historyIssues.length?{state:'warning',label:past.length?'과거 일봉 '+past.length+'개 누락':'과거 자료 확인 필요',detail:historyIssues.join(' · ')+' · 일부 지표에 영향 가능',retry:false}:check.state==='complete'?{state:'complete',label:'과거 일봉 조회 완료',detail:coverage?.state==='matched'?'거래일 목록 일치 · OHLCV 독립 대조 미실시':'제공처가 보고한 누락 없음 · 전체 OHLCV 독립 검증을 뜻하지 않음'}:null;
+    const result=(state,label,detail)=>({state,label,detail,historical});
+    const last=history?.bars?.at(-1),quote=history?.quote;
+    if(!last||!q.latestBarDate)return result(check.state==='pending'?'pending':'failed',check.state==='pending'?'최신 일봉 확인 중':'최신 일봉 미확인',check.detail||'유효한 최신 일봉 조회 대기');
+    if(q.missingLatestSession||dates.includes(q.expectedSessionDate))return result('failed','최신 일봉 누락','제공처 최신 거래일의 실제 봉이 없습니다.');
+    if(q.priceMismatch)return result('failed','최신 일봉 불일치','최근 봉 종가와 제공처 시세가 다릅니다.');
+    if(check.state==='failed')return result('warning','최신 시세 재조회 실패',check.detail||'마지막 자료 유지 중');
+    if(check.state==='pending'||q.verificationPending)return result('pending','최신 일봉 확인 중','추가 조회 중 · 자동 반영');
+    if(freshness.invalidTime||freshness.providerDelayed||freshness.viewStale||!quote?.sessionDate||last.time!==quote.sessionDate||!Number.isFinite(quote.price)||!Number.isFinite(last.close)||Math.abs(last.close-quote.price)>10**-(quote.precision??2)+1e-8)return result('warning','최신 시세 확인 필요','시세 시각 또는 최근 봉과의 일치 여부 확인 필요');
+    if(q.confirmationPending)return result('warning','마감 확인 대기','제공처의 마감 확정 자료 대기 중');
+    if(q.sessionOpen||q.marketOpen===true)return result('complete','장중 일봉 정상','제공처 거래일·종가 일치 · 장중 값 변동 가능');
+    return result('complete','최신 일봉 정상','제공처 거래일·종가 일치 · 독립 OHLCV 검증을 뜻하지 않음');
   },[replayActive,market,symbol,dailyCheck,history,now]);
   const atrSummary=useMemo(()=>dailyAtrSummary(bars,{currency,forming:history?.quality?.sessionOpen===true,replay:replayActive,stale:!replayActive&&!!error}),[bars,currency,history?.quality?.sessionOpen,replayActive,error]);
   const change=replayView?replayView.changePercent:headlineHistory?.quote?.changePercent??null,atrValue=Number.isFinite(atrSummary.percent)?atrSummary:null,vcpValue=useMemo(()=>vcp(bars),[bars]);
