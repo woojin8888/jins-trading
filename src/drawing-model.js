@@ -2,10 +2,21 @@ export const MEASUREMENT_TYPES=['priceRange','dateRange','datePriceRange'];
 export const isMeasurement=type=>MEASUREMENT_TYPES.includes(type);
 export const isLine=type=>type==='horizontal'||type==='trend';
 export const lineDash=style=>style==='dotted'?[2,5]:style==='dashed'?[8,5]:[];
-export const isSinglePoint=type=>['horizontal','text','pin'].includes(type);
+export const isSinglePoint=type=>['horizontal','text','pin','trade'].includes(type);
 export const isTextDrawing=type=>['text','arrowText','pin'].includes(type);
-export const DRAWING_TYPES=['horizontal','trend','rectangle','ellipse','arrow','text','arrowText','pin',...MEASUREMENT_TYPES];
-export const DRAWING_LABELS={horizontal:'지지·저항 수평선',trend:'추세선',rectangle:'사각형',ellipse:'원·타원',arrow:'화살표',text:'텍스트',arrowText:'화살표+텍스트',pin:'핀 표시',priceRange:'가격 범위',dateRange:'기간 범위',datePriceRange:'기간·가격 범위'};
+export const DRAWING_TYPES=['horizontal','trend','rectangle','ellipse','arrow','text','arrowText','pin','trade',...MEASUREMENT_TYPES];
+export const DRAWING_LABELS={horizontal:'지지·저항 수평선',trend:'추세선',rectangle:'사각형',ellipse:'원·타원',arrow:'화살표',text:'텍스트',arrowText:'화살표+텍스트',pin:'핀 표시',trade:'매매 표시',priceRange:'가격 범위',dateRange:'기간 범위',datePriceRange:'기간·가격 범위'};
+export function tradeNumber(value){
+ const text=String(value??'').trim().replace(/,/g,'');
+ if(!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text))return null;
+ const number=Number(text);return Number.isFinite(number)&&number>0&&number<1e12?number:null;
+}
+export const tradeColor=side=>side==='SELL'?'#dc2626':'#2563eb';
+export function tradeLabel(row){
+ const price=row.points?.[0]?.price??row.tradePrice;
+ const format=n=>Number.isFinite(n)?n.toLocaleString('ko-KR',{maximumFractionDigits:8}):'—';
+ return [row.tradeSide,format(price)+' × '+format(row.quantity)+'주'];
+}
 const DAY=86400000;
 const INTERVALS=new Set(['D','W','M','15m','30m','1h','4h']);
 export const drawingStorageKey=id=>'jins-trading:drawings:v1:'+id;
@@ -15,7 +26,8 @@ export function normalizeDrawings(raw){
   const ids=new Set();
   return {version:1,items:raw.items.slice(0,200).flatMap(row=>{
     if(!row||typeof row.id!=='string'||ids.has(row.id.slice(0,100))||!DRAWING_TYPES.includes(row.type)||!Array.isArray(row.points)||row.points.length!==(isSinglePoint(row.type)?1:2)||!row.points.every(point=>validPoint(point,isMeasurement(row.type))))return [];
-    ids.add(row.id.slice(0,100));return [{id:row.id.slice(0,100),type:row.type,points:row.points.map(p=>({time:p.time,price:p.price,...(typeof p.dateOnly==='boolean'?{dateOnly:p.dateOnly}:{}),...(INTERVALS.has(p.interval)?{interval:p.interval}:{})})),color:/^#[\da-f]{6}$/i.test(row.color)?row.color:'#2463eb',width:[1,2,3,4].includes(row.width)?row.width:2,text:typeof row.text==='string'?row.text.slice(0,200):'',visible:row.visible!==false,...((isLine(row.type)||isTextDrawing(row.type))&&Number.isFinite(row.fontSize)?{fontSize:Math.max(8,Math.min(32,Math.round(row.fontSize)))}:{}),...(isLine(row.type)&&typeof row.lineLabel==='string'?{lineLabel:row.lineLabel.slice(0,120)}:{}),...(isLine(row.type)&&['solid','dashed','dotted'].includes(row.lineStyle)?{lineStyle:row.lineStyle}:{})}];
+    if(row.type==='trade'&&(!['BUY','SELL'].includes(row.tradeSide)||typeof row.quantity!=='number'||tradeNumber(row.quantity)===null||row.points[0].interval!=='D'||row.points[0].dateOnly!==true||row.points[0].time%DAY!==0))return [];
+    ids.add(row.id.slice(0,100));return [{id:row.id.slice(0,100),type:row.type,points:row.points.map(p=>({time:p.time,price:p.price,...(typeof p.dateOnly==='boolean'?{dateOnly:p.dateOnly}:{}),...(INTERVALS.has(p.interval)?{interval:p.interval}:{})})),color:row.type==='trade'?tradeColor(row.tradeSide):/^#[\da-f]{6}$/i.test(row.color)?row.color:'#2463eb',width:[1,2,3,4].includes(row.width)?row.width:2,text:typeof row.text==='string'?row.text.slice(0,200):'',visible:row.visible!==false,...(row.type==='trade'?{tradeSide:row.tradeSide,quantity:row.quantity}:{}),...((isLine(row.type)||isTextDrawing(row.type))&&Number.isFinite(row.fontSize)?{fontSize:Math.max(8,Math.min(32,Math.round(row.fontSize)))}:{}),...(isLine(row.type)&&typeof row.lineLabel==='string'?{lineLabel:row.lineLabel.slice(0,120)}:{}),...(isLine(row.type)&&['solid','dashed','dotted'].includes(row.lineStyle)?{lineStyle:row.lineStyle}:{})}];
   })};
 }
 export const timeStamp=time=>typeof time==='string'?Date.parse(time+'T00:00:00Z'):typeof time==='number'?time*1000:Date.UTC(time.year,time.month-1,time.day);
