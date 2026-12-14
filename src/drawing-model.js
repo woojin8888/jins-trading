@@ -17,6 +17,12 @@ export function tradeLabel(row){
  const format=n=>Number.isFinite(n)?n.toLocaleString('ko-KR',{maximumFractionDigits:8}):'—';
  return [row.tradeSide,format(price)+' × '+format(row.quantity)+'주'];
 }
+// Small finger movement must not create or move an annotation.
+export const touchDrawingMoved=(start,end,threshold=7)=>Math.hypot(end.x-start.x,end.y-start.y)>=threshold;
+export function drawingPointerPosition(clientX,clientY,rect,width,height){
+  if(!(rect.width>0&&rect.height>0&&width>0&&height>0))return null;
+  return {x:(clientX-rect.left)*width/rect.width,y:(clientY-rect.top)*height/rect.height};
+}
 const DAY=86400000;
 const INTERVALS=new Set(['D','W','M','15m','30m','1h','4h']);
 export const drawingStorageKey=id=>'jins-trading:drawings:v1:'+id;

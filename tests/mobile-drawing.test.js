@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {touchDrawingMoved,drawingPointerPosition} from '../src/drawing-model.js';
+test('small touch motion is a tap, deliberate motion is a drag',()=>{assert.equal(touchDrawingMoved({x:0,y:0},{x:3,y:4}),false);assert.equal(touchDrawingMoved({x:0,y:0},{x:8,y:0}),true);});
+test('pointer mapping accounts for the rendered SVG dimensions',()=>{assert.deepEqual(drawingPointerPosition(60,70,{left:10,top:20,width:100,height:100},200,300),{x:100,y:150});assert.equal(drawingPointerPosition(1,1,{left:0,top:0,width:0,height:100},100,100),null);});

@@ -111,3 +111,19 @@ footer{display:flex;align-items:center;flex-wrap:wrap;gap:15px;padding:23px 0 20
  .charts-container.is-fullscreen .pine-template-toolbar-slot{min-width:0;max-width:100%;flex-wrap:wrap}
  .charts-container.is-fullscreen .chart-focus-time>span{white-space:normal}
 }
+
+/* Keep touch drawing tools out of the chart's sizing flow. */
+.trade-record-trigger{display:inline-flex;align-items:center;gap:3px;flex-shrink:0;white-space:nowrap;min-height:30px;padding:5px 8px;font-size:11px;font-weight:700;border:1px solid #b7a2e8;border-radius:6px;background:#faf7ff;color:#5935aa}
+.trade-record-trigger[aria-pressed=true]{background:#ede5ff}.drawing-active-touch{display:none}.drawing-active-tool[data-idle=true]{display:none}
+@media (pointer:coarse),(max-width:700px){
+ .chart-drawing-workspace .chart-tools-row,.charts-container.is-fullscreen:not(.fullscreen-tools-visible) .primary-chart .chart-tools-row{position:relative;z-index:9;overflow:visible;max-height:none;flex-shrink:0}
+ .chart-tools-row>.drawing-toolbar{position:relative;overflow:visible;min-width:0}
+ .drawing-toolbar-heading,.charts-container.is-fullscreen .drawing-toolbar-heading{flex-wrap:wrap;gap:4px}
+ .drawing-toolbar-heading>button{flex-shrink:0}
+ .drawing-active-tool,.drawing-active-tool[data-idle=true]{display:inline-flex;flex:0 0 42px;width:42px;min-height:29px;justify-content:center;padding:4px;box-sizing:border-box;white-space:nowrap}
+ .drawing-active-tool[data-idle=true]{visibility:hidden;pointer-events:none}
+ .drawing-active-desktop{display:none}.drawing-active-touch{display:inline}
+ .drawing-toolbar-content:not([hidden]){position:absolute;left:0;right:0;top:100%;width:auto;box-sizing:border-box;max-height:42dvh;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:10px;background:#fbfcfe;border:1px solid #dce4ed;border-radius:0 0 8px 8px;box-shadow:0 5px 14px #263b4b22;z-index:20}
+ .drawing-toolbar-content .drawing-tool-buttons{width:100%}
+ .chart-drawing-layer.is-drawing,.drawing-hit,.drawing-anchor{touch-action:none}
+}
